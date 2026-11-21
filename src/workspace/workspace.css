@@ -1019,6 +1019,11 @@ button.yard-source-turn-activity-toggle:focus-visible { outline: 2px solid var(-
 .yard-source-file-modes button { padding: 4px 12px; border-radius: 6px; }
 .yard-source-file-modes button[aria-pressed="true"] { background: var(--color-background-primary-ghost-hover); font-weight: 600; }
 .yard-source-file-markdown { overflow: auto; padding: 20px; }
+.yard-source-file-metadata { margin-bottom: 24px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 8px; font-size: 13px; }
+.yard-source-file-metadata h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.yard-source-file-metadata dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); gap: 12px; padding-block: 4px; }
+.yard-source-file-metadata dt { color: var(--color-text-secondary); }
+.yard-source-file-metadata :is(dt, dd, pre) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .yard-source-files { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 8px; gap: 4px; font-size: var(--text-sm); }
 .yard-source-files > form { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 8px; }
 .yard-source-files > form svg { flex: none; color: var(--color-text-tertiary); }

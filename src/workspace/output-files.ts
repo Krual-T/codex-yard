@@ -25,6 +25,12 @@ const messageParser = new Marked({ extensions: [
     const match = /^(?:\\\(([^\n]*?)\\\)|\$(?!\s|\$)((?:\\.|[^$\n])+?)(?<!\s)\$(?!\d))/.exec(text);
     if (match) return { type: 'math', raw: match[0], text: match[1] ?? match[2]!, display: false };
   } },
+  { name: 'sup', level: 'inline', start: text => text.search(/<sup\s*>|(?<!\^)\^(?!\^)/i), tokenizer(text) {
+    const html = /^<sup\s*>([^\n]*?)<\/sup\s*>/i.exec(text);
+    const caret = /^\^((?:\\.|[^\\^\s])+)\^(?!\^)/.exec(text);
+    const match = html ?? caret;
+    if (match) return { type: 'sup', raw: match[0], tokens: this.lexer.inlineTokens(match[1]!) };
+  } },
 ] });
 
 export function lexMessage(text: string) { return messageParser.lexer(text); }

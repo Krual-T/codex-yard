@@ -3,7 +3,20 @@ import test from 'node:test';
 import { latestReasoningHeading, lexMessage, linkedWorkspaceOutputs } from '../src/workspace/output-files.ts';
 import { attachmentOutput } from '../src/workspace/output-types.ts';
 import { fixtureTurn } from './fake-codex.ts';
-import type { Tokens } from 'marked';
+import { walkTokens, type Tokens } from 'marked';
+
+test('Superscripts render safe inline tags and caret notation without changing code, math or escaped text', () => {
+  const tokens = lexMessage('X<sup>**2** &amp; 3</sup>, Y^4^, [note^5^](https://example.test)\n\n'
+    + String.raw`\^literal^, ^^literal^^, ^two words^, <sup class="unsafe">6</sup>, <sup>unclosed` + '\n\n'
+    + '`<sup>7</sup> x^8^`\n\n```text\nx^9^\n```\n\n$x^{10}$');
+  const superscripts: Tokens.Generic[] = [];
+  walkTokens(tokens, token => { if (token.type === 'sup') superscripts.push(token as Tokens.Generic); });
+  assert.deepEqual(superscripts.map(token => token.raw), ['<sup>**2** &amp; 3</sup>', '^4^', '^5^']);
+  assert.equal(superscripts[0]!.tokens![0]!.type, 'strong');
+  assert.equal((tokens.find(token => token.type === 'code') as Tokens.Code).text, 'x^9^');
+  assert.equal((tokens.at(-1) as Tokens.Paragraph).tokens[0]!.type, 'math');
+  assert.equal((lexMessage('<SUP>2</SUP>')[0] as Tokens.Paragraph).tokens[0]!.type, 'sup');
+});
 
 test('Message math survives Markdown escaping while code and monetary amounts remain literal', () => {
   const tokens = lexMessage([String.raw`\(x^2\)`, String.raw`\[\frac{1}{2}\]`, '$$x+y$$',

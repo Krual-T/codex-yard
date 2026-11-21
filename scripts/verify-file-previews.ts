@@ -75,7 +75,8 @@ await Promise.all([
   cp(join(assets, 'design-review-df0c95705aed.pptx'), join(files, 'PowerPoint.pptx')),
   writeFile(join(files, '文档.pdf'), pdf()),
   writeFile(join(files, '页面.html'), '<!doctype html><meta charset="utf-8"><h1>HTML_PREVIEW_OK 中文</h1><button onclick="this.textContent=\'CLICK_OK\'">点击验证</button>'),
-  writeFile(join(files, '说明.md'), '# MARKDOWN_PREVIEW_OK 中文\n\n**加粗正文**\n\n| 列 | 值 |\n|---|---|\n| 测试 | 42 |\n\n'
+  writeFile(join(files, '说明.md'), '---\ntitle: 文件元数据\ntags: [preview, 中文]\n---\n'
+    + '# MARKDOWN_PREVIEW_OK 中文\n\n**加粗正文**\n\nx<sup>2</sup> + y^3^\n\n| 列 | 值 |\n|---|---|\n| 测试 | 42 |\n\n'
     + markdownImages.map(([label, path]) => `![${label}](${path})`).join('\n\n')
     + '\n\n![引用式图片][fixture-image]\n\n[fixture-image]: ./配图/图片.svg\n'),
   writeFile(join(files, '数据.csv'), 'name,value\nCSV_PREVIEW_OK,42\n'),
@@ -217,6 +218,17 @@ try {
       await page.getByText('加粗正文', { exact: true }).waitFor();
       await page.getByText('测试', { exact: true }).waitFor();
       checks.push('Markdown renders its heading, bold text and table');
+      if (sourceWorkspace) {
+        const preview = page.getByRole('region', { name: 'File preview', exact: true });
+        await preview.getByRole('region', { name: 'Metadata', exact: true }).getByText('文件元数据', { exact: true }).waitFor();
+        assert.deepEqual(await preview.locator('sup').allTextContents(), ['2', '3']);
+        const modes = preview.getByRole('group', { name: '文件显示方式', exact: true });
+        await modes.getByRole('button', { name: '源码', exact: true }).click();
+        await preview.locator('.yard-source-file-text:visible').waitFor();
+        assert.equal(await preview.locator('.yard-source-file-text:visible').textContent(), await readFile(join(files, name), 'utf8'));
+        await modes.getByRole('button', { name: '预览', exact: true }).click();
+        checks.push('Markdown metadata and superscripts render through the real CLI; source retains original YAML');
+      }
       report.markdownRoute = page.url();
       for (const label of [...markdownImages.map(([label]) => label), '引用式图片']) {
         const rendered = page.getByRole('img', { name: label, exact: true });

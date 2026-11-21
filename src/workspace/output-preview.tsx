@@ -1,9 +1,9 @@
 import { lazy, Suspense, useContext, useEffect, useState } from 'react';
-import { MessageBody } from './message-body.tsx';
 import { WorkspaceOutputLinks } from './message-markdown.tsx';
 import { outputFileUrl, type OutputFile } from './output-types.ts';
 
 const DocumentPreview = lazy(() => import('./document-preview.tsx'));
+const MarkdownDocument = lazy(() => import('./markdown-document.tsx'));
 
 function InlineFile({ file, preview, hostId, source = false }: { file: OutputFile; preview: 'image' | 'text'; hostId: string; source?: boolean }) {
   const [result, setResult] = useState<string>();
@@ -34,7 +34,9 @@ function InlineFile({ file, preview, hostId, source = false }: { file: OutputFil
   if (result === undefined) return <p className="yard-source-file-status" role="status">Loading…</p>;
   if (preview === 'image') return <img className="yard-source-file-image" src={result} alt={file.name} onError={() => setFailed(true)} />;
   return !source && /\.(md|markdown)$/i.test(file.name)
-    ? <div className="yard-source-file-markdown"><MessageBody text={result} /></div>
+    ? <div className="yard-source-file-markdown"><Suspense fallback={<p role="status">Loading…</p>}>
+      <MarkdownDocument text={result} />
+    </Suspense></div>
     : <pre className="yard-source-file-text">{result}</pre>;
 }
 

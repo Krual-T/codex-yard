@@ -150,6 +150,7 @@ function renderToken(token: Token): ReactNode {
     case 'strong': return <strong className="font-semibold">{markup((token as Tokens.Strong).tokens)}</strong>;
     case 'em': return <em>{markup((token as Tokens.Em).tokens)}</em>;
     case 'del': return <del>{markup((token as Tokens.Del).tokens)}</del>;
+    case 'sup': return <sup>{markup(token.tokens as Token[])}</sup>;
     case 'codespan': return <code className="_InlineCode_1fgd0_2">{(token as Tokens.Codespan).text}</code>;
     case 'code': return <CodeBlock token={token as Tokens.Code} />;
     case 'br': return <br />;

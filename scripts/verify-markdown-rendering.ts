@@ -17,11 +17,13 @@ const root = await mkdtemp('/tmp/yard-markdown-');
 await mkdir(join(root, 'data'));
 const diagram = 'flowchart LR\n  A[Start] --> B[Finish]';
 const table = '| Name | Count |\n| :--- | ---: |\n| Alpha | 42 |';
-const markdownDocument = '# Preview heading\n\n**Preview bold**\n\n' + table + '\n\n![Local picture](./picture.svg)\n\n```mermaid\n' + diagram + '\n```';
+const superscripts = 'HTML exponent: x<sup>2</sup>; caret exponent: y^3^; literal: `z^4^ <sup>5</sup>`.';
+const markdownDocument = '---\ntitle: Metadata fixture\ntags: [one, two]\nauthor:\n  name: Ada\n---\n'
+  + '# Preview heading\n\n**Preview bold**\n\n' + superscripts + '\n\n' + table + '\n\n![Local picture](./picture.svg)\n\n```mermaid\n' + diagram + '\n```';
 await writeFile(join(root, 'report.md'), markdownDocument);
 await writeFile(join(root, 'page.html'), '<!doctype html><meta charset="utf-8"><h1>HTML preview</h1><button onclick="this.textContent=\'Clicked\'">Click fixture</button>');
 await writeFile(join(root, 'picture.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="green"/></svg>');
-const answer = ['# Rendering fixture', 'A &amp; B<br>Next line.', '- [x] Done\n- [ ] Pending', table,
+const answer = ['# Rendering fixture', 'A &amp; B<br>Next line.', superscripts, '- [x] Done\n- [ ] Pending', table,
   '```ts\nconst answer = 42;\n```', '```mermaid\n' + diagram + '\n```',
   '```html\n<h1>Inline HTML</h1><button onclick="this.textContent=\'Clicked\'">Click code</button>\n```', '\\(x^2\\)\n\n\\[\\frac{1}{2}\\]',
   '[Open Markdown](./report.md)\n\n[Open HTML](./page.html)'].join('\n\n');
@@ -95,6 +97,14 @@ try {
     await (reference ? diagram : diagram.locator('svg')).waitFor();
     checks.push('Entities, line breaks, task lists, code, Mermaid and inline/block math render');
     if (!reference) {
+      assert.deepEqual(await transcript.locator('sup').allTextContents(), ['2', '3']);
+      assert.ok(await transcript.locator('sup').first().evaluate(element => {
+        const style = getComputedStyle(element), parent = getComputedStyle(element.parentElement!);
+        return parseFloat(style.fontSize) < parseFloat(parent.fontSize) &&
+          (style.verticalAlign === 'super' || parseFloat(style.top) < 0);
+      }));
+      assert.equal(await transcript.locator('code').filter({ hasText: 'z^4^ <sup>5</sup>' }).count(), 1);
+      checks.push('HTML and caret superscripts render above the baseline while inline code stays literal');
       await transcript.getByRole('heading', { name: 'Setext heading', exact: true }).waitFor();
       await transcript.getByText('Standalone & entity.', { exact: true }).waitFor();
       await transcript.getByText('Escaped.', { exact: true }).waitFor();
@@ -155,6 +165,16 @@ try {
     await image.evaluate(image => (image as HTMLImageElement).decode());
     assert.equal(await image.evaluate(image => (image as HTMLImageElement).naturalWidth), 48);
     if (!reference) await page.getByRole('region', { name: 'File preview', exact: true }).getByRole('img', { name: 'Mermaid diagram', exact: true }).locator('svg').waitFor();
+    if (!reference) {
+      const preview = page.getByRole('region', { name: 'File preview', exact: true });
+      const metadata = preview.getByRole('region', { name: 'Metadata', exact: true });
+      await metadata.getByText('Metadata fixture', { exact: true }).waitFor();
+      assert.match(await metadata.innerText(), /one[\s\S]*two[\s\S]*name: Ada/);
+      assert.deepEqual(await preview.locator('sup').allTextContents(), ['2', '3']);
+      assert.deepEqual(await preview.locator('h2').allTextContents(), ['Metadata']);
+      assert.equal(await preview.locator('hr').count(), 0);
+      checks.push('File frontmatter renders as separate metadata with nested YAML and superscript body content');
+    }
     checks.push('Markdown files render headings, tables and relative SVG images' + (reference ? '' : ' plus Mermaid diagrams'));
   }
   await page.screenshot({ path: join(output, 'markdown-ready.png') });
@@ -167,6 +187,7 @@ try {
     const modes = page.getByRole('group', { name: '文件显示方式', exact: true });
     await modes.getByRole('button', { name: '源码', exact: true }).click();
     await page.locator('.yard-source-file-text:visible').getByText(/# Preview heading/).waitFor();
+    assert.equal(await page.locator('.yard-source-file-text:visible').textContent(), markdownDocument);
     await modes.getByRole('button', { name: '预览', exact: true }).click();
     await page.getByRole('heading', { name: 'Preview heading', exact: true }).waitFor();
     checks.push('Files opened through the right-side file browser share rich Markdown and source modes');
