@@ -3,7 +3,7 @@ import * as React from 'react';
 import type { ThreadItemSummary, ThreadSummary } from '../../lib/codex-protocol.ts';
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { createTurnProgressSurface } from '../native/turn-progress.ts';
-import { history, interruptTurn, markThreadRead, MessageEditStopped, onConversationHistoryChanged, readContinuationTurns, recoverConversation, replaceLatestMessage, resumeThread } from './host.ts';
+import { history, interruptTurn, markThreadRead, MessageEditStopped, onConversationHistoryChanged, readContinuationTurns, readTurnActivity, recoverConversation, replaceLatestMessage, resumeThread } from './host.ts';
 import type { RunMessageEdit } from './composer.tsx';
 import { AttachmentCard } from './composer-attachments.tsx';
 import { attachedPrompt, editablePrompt, promptImages, type EditablePrompt } from './composer-input.ts';
@@ -153,20 +153,58 @@ export function useConversation(view?: ConversationView, onPersisted?: (id: stri
     let current = true;
     let revision = 0;
     let replace = false;
-    let reattach = false;
     let reading = false;
     let dirty = false;
     let anchor = view.seed?.turns.at(-1)?.id;
+    let first: Promise<History> | undefined = view.pending ?? (view.seed ? Promise.resolve(view.seed) : history(id, null, hostId));
+    let latestPage: History | undefined;
+    let attachedThread: ThreadSummary | undefined;
+    let attachmentChecked = false;
+    const restored = new Set<string>();
     const report = (error: unknown) => { if (current) setFailure({ view, message: String(error) }); };
-    void (view.pending ?? history(id, null, hostId)).then(page => {
-      if (!current || revision) return;
-      setSelected({ view, page });
-      anchor = page.turns.at(-1)?.id;
-      stream.persisted(page.turns);
-    }, error => { if (!revision) report(error); });
+    let attachment = stream.resume(resumeThread);
+    const reconcileAttachment = () => {
+      const before = latestPage?.thread, thread = attachedThread;
+      if (!current || attachmentChecked || !before || !thread) return;
+      attachmentChecked = true;
+      if (typeof thread.updatedAt === 'number' && typeof before.updatedAt === 'number' && thread.updatedAt > before.updatedAt ||
+          before.status.type !== 'notLoaded' && thread.status.type !== before.status.type) void refresh();
+    };
+    const observeAttachment = () => {
+      const observed = attachment;
+      void observed.then(({ thread }) => {
+        if (observed !== attachment) return;
+        // A peer may finish or start another turn between the snapshot and
+        // subscription. Re-read only when the resume actually observes a gap.
+        attachedThread = thread;
+        reconcileAttachment();
+      }, error => { if (observed === attachment) report(error); });
+    };
+    const hydrate = (turns: History['turns'], requested: number) => {
+      // Subscribe first, then repair saved progress in the background. Neither
+      // restoration nor a slow item page delays the visible summaries.
+      void attachment.catch(() => {}).then(async () => {
+        if (!current || requested !== revision) return;
+        const active = turns.filter(turn => turn.status === 'inProgress' && turn.itemsView !== 'full' && !restored.has(turn.id));
+        const recovered = await Promise.all(active.map(async turn => ({ ...turn,
+          items: await stream.readActivity(turn.id, readTurnActivity), itemsView: 'full' })));
+        if (!current || requested !== revision) return;
+        if (recovered.length) stream.recover(recovered);
+        for (const turn of recovered) restored.add(turn.id);
+      }).catch(report);
+    };
     const refresh = async (reverted = false, attach = false) => {
       replace ||= reverted;
-      reattach ||= attach;
+      if (reverted) restored.clear();
+      if (attach) {
+        const next = stream.resume(resumeThread, true);
+        if (next === attachment && !reverted) return;
+        attachment = next;
+        attachedThread = undefined;
+        attachmentChecked = false;
+        restored.clear();
+        observeAttachment();
+      }
       revision++;
       dirty = true;
       if (reading) return;
@@ -174,27 +212,31 @@ export function useConversation(view?: ConversationView, onPersisted?: (id: stri
       try { while (current && dirty) {
         dirty = false;
         const requested = revision;
-        if (reattach) {
-          reattach = false;
-          try { await resumeThread(id, hostId); }
-          catch (error) { reattach = true; throw error; }
-          if (!current) return;
-        }
-        const latest = await recoverConversation(id, hostId, replace ? undefined : anchor);
+        const pending = first;
+        first = undefined;
+        const latest = await (pending && !replace ? pending : recoverConversation(id, hostId, replace ? undefined : anchor));
         if (!current) return;
-        if (requested !== revision) { dirty = true; continue; }
+        if (requested !== revision) {
+          dirty = true;
+          if (replace) continue;
+        }
         const replaceHistory = replace;
         replace = false;
+        latestPage = latest;
         anchor = latest.turns.at(-1)?.id;
         stream.recover(latest.turns);
+        const active = new Set(latest.turns.filter(turn => turn.status === 'inProgress').map(turn => turn.id));
+        for (const id of restored) if (!active.has(id)) restored.delete(id);
         setSelected(current => {
           if (replaceHistory || current?.view !== view) return { view, page: latest };
           const latestIds = new Set(latest.turns.map(turn => turn.id));
           return { view, page: { ...current.page, thread: latest.thread ?? current.page.thread, readState: latest.readState,
             turns: [...current.page.turns.filter(turn => !latestIds.has(turn.id)), ...latest.turns] } };
         });
+        hydrate(latest.turns, requested);
         setFailure(undefined);
         onPersisted?.(id, hostId);
+        reconcileAttachment();
       } } catch (error) { report(error); }
       finally {
         reading = false;
@@ -210,7 +252,8 @@ export function useConversation(view?: ConversationView, onPersisted?: (id: stri
     // Foreground reconciliation also catches a missed peer event while the
     // transport stayed open. Writes are never replayed by this recovery path.
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15_000);
-    void refresh(false, true);
+    observeAttachment();
+    void refresh();
     return () => {
       current = false; unsubscribe(); stream.disconnect(); window.clearInterval(timer);
       window.removeEventListener('focus', foreground);

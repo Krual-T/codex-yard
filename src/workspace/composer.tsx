@@ -286,7 +286,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, histo
   const hostId = stream?.hostId ?? 'local';
   const questionOpen = useAsyncQuestionOpen();
   const historyScope = scope === 'new-conversation' ? globalHistory : scope;
-  const options = useComposerOptions(stream?.threadId, projectId, hostId, destinationKnown);
+  const options = useComposerOptions(stream, projectId, hostId, destinationKnown);
   const goal = useConversationGoal(stream?.threadId, hostId);
   const usage = useConversationUsage(stream?.threadId, hostId);
   const attachments = useComposerAttachments(JSON.stringify([scope, projectId]), hostId);
@@ -741,6 +741,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, histo
       <div className="_ComposerLayoutBody_5est5_2" data-composer-layout={layout} data-composer-body="">
         {!!attachments.items.length && <div className="yard-source-attachment-row" data-composer-attachments="" data-composer-spacing="default" data-visible-attachments="">
           {attachments.items.map(row => <AttachmentCard key={row.id} name={row.name} file={row.file} hostId={hostId}
+            error={row.error} retry={() => attachments.retry(row.id)}
             remove={() => removeAttachments([row.id])} />)}
         </div>}
         <div className="_ComposerLayoutInput_5est5_2 flex-grow overflow-y-auto" data-composer-layout={layout} data-composer-spacing="default"

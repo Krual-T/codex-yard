@@ -59,11 +59,16 @@ test('cloud inventory is off by default and cold resume/start never wait for plu
   h.local.handlers.set('config/read', () => ({ config: { plugins: { 'browser@codex-yard': { enabled: true } } } }));
   const threadId = '00000000-0000-4000-8000-000000000011';
   h.local.threads.set(threadId, fixtureThread(threadId, h.root));
+  const configReads = () => h.local.calls('config/read').filter(message => message.params.cwd === h.root).length;
+  const beforeResume = configReads();
   const resumed = await h.rpc('thread/resume', { threadId, excludeTurns: true });
   assert.ifError(resumed.error);
   assert.equal(resumed.result.thread.id, threadId);
+  assert.equal(configReads() - beforeResume, 1, 'session plugins reuse the effective config already read for cold resume');
+  const beforeStart = configReads();
   const started = await h.rpc('thread/start', { cwd: h.root });
   assert.ok(started.result.thread.id);
+  assert.equal(configReads() - beforeStart, 1);
   const params = h.local.messages.find(message => message.method === 'thread/resume')!.params;
   assert.equal(record(record(record(params.config).plugins)['browser@codex-yard']).enabled, true);
   assert.match(JSON.stringify(params.config), /browser-service/);

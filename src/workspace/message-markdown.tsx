@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities';
 import { CodeXml, WrapText } from 'lucide-react';
 import type { Token, Tokens } from 'marked';
 import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -7,8 +8,10 @@ import { workspaceOutputFromLink, type OutputFile } from './output-types.ts';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import './message-links.css';
 import type { EditableImage } from './image-edit-model.ts';
+import { HtmlCodePreview, MathFormula, MermaidDiagram } from './markdown-rich-content.tsx';
+import { Visualization } from './visualization.tsx';
 
-export const WorkspaceOutputLinks = createContext<{ cwd: string; open(file: OutputFile): void; openPage?(url: string): void;
+export const WorkspaceOutputLinks = createContext<{ cwd: string; hostId?: string; threadId?: string; open(file: OutputFile): void; openPage?(url: string): void;
   openImages?(images: readonly EditableImage[], selectedId: string): void } | null>(null);
 const StreamingMarkdown = createContext(false);
 
@@ -46,6 +49,12 @@ function CodeBlock({ token }: { token: Tokens.Code }) {
   const [wrap, setWrap] = useState(false);
   const [highlight, setHighlight] = useState<HighlightCode>();
   const language = token.lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? '';
+  const diagram = language === 'mermaid' || language === 'mmd';
+  const previewable = diagram || language === 'html' || language === 'svg';
+  const complete = !streaming || !hasOpenFence(token.raw);
+  const [source, setSource] = useState(!diagram);
+  const [previewVisited, setPreviewVisited] = useState(diagram);
+  const showingPreview = previewable && !source && complete;
   const name = (Object.hasOwn(languages, language) ? languages[language] : language) || 'Code';
   const canHighlight = !!language && token.text.length <= 64 * 1024;
   useEffect(() => {
@@ -64,6 +73,8 @@ function CodeBlock({ token }: { token: Tokens.Code }) {
       <CodeXml size={20} aria-hidden="true" className="shrink-0" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <div className="flex items-center flex-wrap justify-end gap-px print:hidden" data-code-block-controls="true">
+        {previewable && complete && <button type="button" className="yard-source-code-mode" aria-pressed={!source}
+          onClick={() => { setPreviewVisited(true); setSource(value => !value); }}>{source ? '预览' : '源码'}</button>}
         <button className={codeControl} type="button" title={wrap ? 'Disable word wrap' : 'Enable word wrap'}
           aria-label={wrap ? 'Disable word wrap' : 'Enable word wrap'} aria-pressed={wrap} onClick={() => setWrap(value => !value)}>
           <WrapText size={16} aria-hidden="true" />
@@ -71,8 +82,12 @@ function CodeBlock({ token }: { token: Tokens.Code }) {
         {(!streaming || !hasOpenFence(token.raw)) && <MessageCopy label="Copy code" text={token.text} className={codeControl} />}
       </div>
     </div>
+    {previewVisited && complete && <div hidden={!showingPreview} inert={!showingPreview}>
+      {diagram ? <MermaidDiagram code={token.text} /> :
+        <HtmlCodePreview html={token.text} />}
+    </div>}
     <div className="text-size-chat overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset _Source_fab4p_2 px-4 pt-0 pb-3 md:px-5"
-      dir="ltr" data-code-block-source="true">
+      dir="ltr" data-code-block-source="true" hidden={showingPreview} inert={showingPreview}>
       <code className={'block text-size-code _CodeContent_113q4_1 ' + (wrap ? 'whitespace-pre-wrap!' : 'whitespace-pre!')}>{code}</code>
     </div>
   </div>;
@@ -129,35 +144,43 @@ function renderToken(token: Token): ReactNode {
     }
     case 'text': {
       const text = token as Tokens.Text;
-      return text.tokens?.length ? markup(text.tokens) : text.text;
+      return text.tokens?.length ? markup(text.tokens) : decodeHTML(text.text);
     }
-    case 'escape': return (token as Tokens.Escape).text;
+    case 'escape': return decodeHTML((token as Tokens.Escape).text);
     case 'strong': return <strong className="font-semibold">{markup((token as Tokens.Strong).tokens)}</strong>;
     case 'em': return <em>{markup((token as Tokens.Em).tokens)}</em>;
     case 'del': return <del>{markup((token as Tokens.Del).tokens)}</del>;
-    case 'codespan': return <code>{(token as Tokens.Codespan).text}</code>;
+    case 'codespan': return <code className="_InlineCode_1fgd0_2">{(token as Tokens.Codespan).text}</code>;
     case 'code': return <CodeBlock token={token as Tokens.Code} />;
     case 'br': return <br />;
-    case 'hr': return <hr />;
+    case 'hr': return <hr className="_HorizontalRule_1fgd0_2" />;
     case 'blockquote': return <blockquote className="_Blockquote_1fgd0_2">{markup((token as Tokens.Blockquote).tokens)}</blockquote>;
     case 'list': {
       const list = token as Tokens.List;
-      const children = list.items.map((item, index) => <li key={index} className="_ListItem_1fgd0_2">{markup(item.tokens)}</li>);
+      const tasks = list.items.some(item => item.task);
+      const children = list.items.map((item, index) => <li key={index} className={'_ListItem_1fgd0_2' + (item.task ? ' _TaskListItem_1fgd0_2' : '')}>
+        {markup(item.tokens)}
+      </li>);
       return list.ordered ?
         <ol className="_List_1fgd0_2 _OrderedList_1fgd0_2" dir="auto" start={typeof list.start === 'number' ? list.start : undefined}>{children}</ol> :
-        <ul className="_List_1fgd0_2 _UnorderedList_1fgd0_2" dir="auto">{children}</ul>;
+        <ul className={'_List_1fgd0_2 _UnorderedList_1fgd0_2' + (tasks ? ' _TaskList_1fgd0_2' : '')} dir="auto">{children}</ul>;
     }
     case 'checkbox': return <input aria-label="Task" type="checkbox" disabled checked={(token as Tokens.Checkbox).checked} readOnly />;
     case 'link': return <MessageLink token={token as Tokens.Link} />;
-    case 'image': return <span>{(token as Tokens.Image).text}</span>;
+    case 'image': return <MarkdownImage token={token as Tokens.Image} />;
     case 'table': {
       const table = token as Tokens.Table;
-      return <div className="yard-source-table-scroll"><table>
-        <thead><tr>{table.header.map((cell, index) => <th key={index} style={{ textAlign: cell.align ?? undefined }}>{markup(cell.tokens)}</th>)}</tr></thead>
-        <tbody>{table.rows.map((row, index) => <tr key={index}>{row.map((cell, index) =>
-          <td key={index} style={{ textAlign: cell.align ?? undefined }}>{markup(cell.tokens)}</td>)}</tr>)}</tbody>
-      </table></div>;
+      return <div className="_TableContainer_1fgd0_2"><div className="yard-source-table-scroll _TableScroller_1fgd0_2">
+        <div className="_TableWrapper_1fgd0_2"><table className="_Table_1fgd0_2">
+          <thead><tr className="_TableRow_1fgd0_2">{table.header.map((cell, index) => <th key={index} className="_TableHeaderCell_1fgd0_2"
+            style={{ textAlign: cell.align ?? undefined }}>{markup(cell.tokens)}</th>)}</tr></thead>
+          <tbody className="_TableBody_1fgd0_2">{table.rows.map((row, index) => <tr key={index} className="_TableRow_1fgd0_2">{row.map((cell, index) =>
+            <td key={index} className="_TableCell_1fgd0_2" style={{ textAlign: cell.align ?? undefined }}>{markup(cell.tokens)}</td>)}</tr>)}</tbody>
+        </table></div></div></div>;
     }
+    case 'math': return <MathFormula text={token.text as string} display={token.display === true} />;
+    case 'visualization': return <Visualization key={token.path as string} path={token.path as string} wide={token.wide === true} />;
+    case 'html': return /^<br\s*\/?>$/i.test(token.raw.trim()) ? <br /> : token.raw;
     // React escapes unsupported HTML; model output never becomes live markup.
     default: return token.raw;
   }
@@ -169,3 +192,21 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, lex, stream
   const tokens = useMemo(() => lex(text), [lex, text]);
   return <StreamingMarkdown value={streaming}>{markup(tokens)}</StreamingMarkdown>;
 });
+
+function MarkdownImage({ token }: { token: Tokens.Image }) {
+  const workspace = useContext(WorkspaceOutputLinks);
+  const [failed, setFailed] = useState<string>();
+  const alt = decodeHTML(token.text);
+  let src: string | undefined;
+  try {
+    const base = workspace?.cwd.startsWith('/') ? new URL('file://' + workspace.cwd.replace(/\/+$/, '').split('/').map(encodeURIComponent).join('/') + '/') : undefined;
+    const url = new URL(token.href.startsWith('sandbox:/') ? token.href.slice(8) : token.href, base);
+    if (url.protocol === 'https:' || url.protocol === 'http:') src = url.href;
+    else if (url.protocol === 'file:' && !url.host && !/%2f|%5c/i.test(url.pathname)) {
+      const path = decodeURIComponent(url.pathname);
+      if (!/[\x00-\x1f\\]/.test(path)) src = '/api/files/content?' + new URLSearchParams({ path, hostId: workspace?.hostId ?? 'local' });
+    }
+  } catch { /* Incomplete or unsupported image URLs remain readable. */ }
+  return !src || failed === src ? <span>{alt}</span> : <img className="yard-source-markdown-image" src={src} alt={alt}
+    title={token.title ?? undefined} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />;
+}

@@ -116,7 +116,7 @@ try {
   checks.push('Real CLI returns two paginated summaries with messages/timing and defers command output');
   browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ?? join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'),
     headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
   page.on('pageerror', error => errors.push(error.message));
   const itemReads: Record<string, unknown>[] = [];
   page.on('websocket', socket => socket.on('framesent', frame => {

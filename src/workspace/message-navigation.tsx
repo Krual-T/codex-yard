@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import { onConversationHistoryChanged, request } from './host.ts';
-import { MessageNavigationHistory, NavigationTargetChanged, messageMarkers, type MessageMarker, type NavigationWindow } from './message-navigation-history.ts';
+import { messageNavigationHistory, NavigationTargetChanged, messageMarkers, type MessageMarker, type NavigationWindow } from './message-navigation-history.ts';
 import './message-navigation.css';
 
 type Elements = { scroller: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null> };
@@ -13,7 +13,7 @@ const anchorFor = (root: Element | null, id: string) => Array.from(root?.querySe
 export function useMessageNavigation({ threadId, hostId, recent, scroller, content, follow }: Elements & {
   threadId: string; hostId: string; recent: readonly TurnSummary[]; follow: RefObject<boolean>;
 }) {
-  const history = useMemo(() => new MessageNavigationHistory(params => request('thread/turns/list', {
+  const history = useMemo(() => messageNavigationHistory(hostId, threadId, params => request('thread/turns/list', {
     ...params, threadId,
   }, { hostId })), [threadId, hostId]);
   const [revision, update] = useState(0);
@@ -50,7 +50,8 @@ export function useMessageNavigation({ threadId, hostId, recent, scroller, conte
     };
     setPast(undefined); setTarget(undefined); setError(''); setBusy(false);
     void refresh.current();
-    const off = onConversationHistoryChanged(threadId, reverted => {
+    const off = onConversationHistoryChanged(threadId, (reverted, reattach) => {
+      history.invalidate(reattach);
       if (reverted) {
         lifetime.current.abort(); lifetime.current = new AbortController();
         navigation.current?.abort(); history.previews.clear();

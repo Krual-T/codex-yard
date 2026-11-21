@@ -88,6 +88,7 @@ function render(value: unknown) {
 }
 
 const methods: Record<string, Handler> = {
+  renderHtml: render,
   navigate: () => { throw new Error('可视化不支持页面导航'); },
   notifyMcpAppsHostContext: value => updateGlobals({ hostContext: record(value).hostContext }),
   notifyMcpAppsToolCancelled: () => {},

@@ -2,7 +2,7 @@ import { ChevronLeft, Download, File, Folder, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { readWorkspaceDirectory, searchWorkspaceFiles, type WorkspaceEntry } from './host.ts';
 import { OutputPreview } from './output-preview.tsx';
-import { outputFileUrl, type OutputFile } from './output-types.ts';
+import { outputFileUrl, outputPreview, type OutputFile } from './output-types.ts';
 
 function relativePath(root: string, path: string) {
   const prefix = root.replace(/\/+$/, '') + '/';
@@ -12,9 +12,8 @@ function relativePath(root: string, path: string) {
 }
 
 function workspacePreview(root: string, entry: WorkspaceEntry): OutputFile {
-  const preview = /\.html?$/i.test(entry.name) ? 'html' :
-    /\.(png|jpe?g|gif|webp|avif)$/i.test(entry.name) ? 'image' :
-    /\.(md|txt|ts|tsx|js|jsx|mjs|cjs|jsonc?|ya?ml|log|csv|css|scss|py|rs|sh|toml|xml|go|rb|java|sql)$/i.test(entry.name) ? 'text' : null;
+  const preview = outputPreview(entry.name) ??
+    (/\.(ts|tsx|js|jsx|mjs|cjs|jsonc?|ya?ml|log|css|scss|py|rs|sh|toml|xml|go|rb|java|sql)$/i.test(entry.name) ? 'text' : null);
   return { path: root.replace(/\/+$/, '') + '/' + entry.path, name: entry.name, preview };
 }
 
@@ -66,7 +65,7 @@ export function WorkspaceFiles({ root, initialQuery = '', hostId }: { root: stri
       <span dir="auto" title={file.name}>{file.name}</span>
       <a aria-label="Download file" title="Download file" href={outputFileUrl(file, 'download', hostId)}><Download size={14} aria-hidden="true" /></a>
     </header>
-    <OutputPreview file={file} hostId={hostId} />
+    <OutputPreview file={file} hostId={hostId} openFile={setFile} />
   </div>;
 
   function openDirectory(path: string) {

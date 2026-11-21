@@ -7,6 +7,7 @@ import { modelIdentity, modelSelection } from '../native/model-selection.ts';
 import { browserAtoms, composerModelPage, composerModels, composerPermissions, onThreadSettings, projectRoot, readComposerConfig, resumeThread,
   saveComposerModel, updateComposerThread, WorkspaceRequestError, writeAtom, type ComposerModel, type ComposerPermission } from './host.ts';
 import { ContextUsageIndicator, type ConversationUsageController } from './conversation-usage.tsx';
+import type { TurnStream } from './turn-stream.ts';
 
 type Settings = {
   key: string;
@@ -15,7 +16,8 @@ type Settings = {
   values: Partial<SessionSettings>;
 };
 
-export function useComposerOptions(threadId?: string, projectId?: string, hostId = 'local', destinationKnown = true) {
+export function useComposerOptions(stream?: TurnStream, projectId?: string, hostId = 'local', destinationKnown = true) {
+  const threadId = stream?.threadId;
   const key = threadId ? hostId + ':' + threadId : 'new:' + (projectId ?? '');
   const [snapshot, setSnapshot] = useState<Settings>();
   const [permission, setPermission] = useState<{ key: string; choice: ComposerPermission }>();
@@ -28,9 +30,9 @@ export function useComposerOptions(threadId?: string, projectId?: string, hostId
     return () => { currentKey.current = ''; };
   }, [key]);
 
-  async function read(): Promise<Settings> {
-    if (threadId) {
-      const result = await resumeThread(threadId, hostId);
+  async function read(refresh = false): Promise<Settings> {
+    if (stream) {
+      const result = await stream.resume(resumeThread, refresh);
       return { key, cwd: result.thread.cwd, values: threadSettings(result) };
     }
     const cwd = projectId ? await projectRoot(projectId, hostId) : undefined;
@@ -62,7 +64,7 @@ export function useComposerOptions(threadId?: string, projectId?: string, hostId
       cancelAnimationFrame(frame);
       cancelAnimationFrame(afterPaint);
     };
-  }, [key, threadId, projectId, hostId, destinationKnown]);
+  }, [key, threadId, projectId, hostId, destinationKnown, stream]);
 
   const settings = destinationKnown && snapshot?.key === key ? snapshot : undefined;
   const draftPermission = permission?.key === key ? permission.choice : undefined;
@@ -75,7 +77,7 @@ export function useComposerOptions(threadId?: string, projectId?: string, hostId
     try {
       await write();
       if (currentKey.current === key) {
-        const result = await read();
+        const result = await read(true);
         if (currentKey.current === key) setSnapshot(result);
       }
     } catch (error) {
@@ -84,7 +86,7 @@ export function useComposerOptions(threadId?: string, projectId?: string, hostId
         ? 'The setting may have changed. Check the current value before trying again.'
         : error instanceof Error ? error.message : String(error) });
       if (error instanceof WorkspaceRequestError && error.uncertain) {
-        void read().then(result => { if (currentKey.current === key) setSnapshot(result); }, () => {});
+        void read(true).then(result => { if (currentKey.current === key) setSnapshot(result); }, () => {});
       }
     } finally {
       if (currentWrite.current === key) currentWrite.current = undefined;

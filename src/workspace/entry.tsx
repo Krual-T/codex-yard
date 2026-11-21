@@ -27,6 +27,7 @@ import { WorkspaceSearch, type WorkspaceCommand } from './workspace-search.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { WorkspaceOutputLinks } from './message-markdown.tsx';
 import { SidebarSplitter } from './sidebar-splitter.tsx';
+import { useSidebarGesture } from './sidebar-gesture.ts';
 import './workspace.css';
 import './activity-style.css';
 
@@ -417,6 +418,7 @@ function App() {
     for (const [hostId, snapshot] of snapshots) if (snapshot.data) sidebarSizes.current.set(hostId, snapshot.data.threads.length);
   }, [data, snapshots]);
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia('(max-width: 767px)').matches);
+  const { frame, mobile } = useSidebarGesture(sidebarOpen, setSidebarOpen);
   const toggleSidebar = () => setSidebarOpen(value => !value);
   useEffect(() => {
     const revision = sidebarRevisions.current.get('local') ?? 0;
@@ -781,7 +783,7 @@ function App() {
       { key: 'settings', label: 'Open settings', group: 'Navigation', run: () => navigate('/settings/general-settings') },
     ];
   }
-  return <div className="yard-source-frame relative flex flex-col _Layout_etoz9_2" data-app-shell-frame="true"
+  return <div ref={frame} className="yard-source-frame relative flex flex-col _Layout_etoz9_2" data-app-shell-frame="true"
     data-app-shell-sidebar-open={sidebarOpen} data-app-shell-responsive-sidebar="true">
     <header className="yard-source-titlebar" data-app-shell-titlebar="true" data-source-chat={!toolPage && id ? '' : undefined}>
       <button type="button" title="Back" aria-label="Back" disabled={!backEnabled}
@@ -795,7 +797,7 @@ function App() {
         rename={name => rename(id, name, hostId)} />}
     </header>
     <div className="yard-source-body" data-app-shell-workspace-row="true">
-      <aside hidden={!sidebarOpen} className="yard-source-sidebar" aria-label="Sidebar">
+      <aside hidden={!mobile && !sidebarOpen} inert={!sidebarOpen} aria-hidden={!sidebarOpen} className="yard-source-sidebar" aria-label="Sidebar">
         <Sidebar data={displayNames(data, 'local')} remotes={remotes} active={pageRoute} selectedProjectId={id ? undefined : projectId} syncError={sidebarError}
           newChat={nextProject => {
             navigate('/');
@@ -810,7 +812,7 @@ function App() {
           pin={pin} archive={requestArchive} projectArchived={archiveRows} connect={connect} select={navigate} loadOlder={loadOlder} commands={commands} />
         <SidebarSplitter />
       </aside>
-      {toolPage && <div className="yard-source-workspace yard-source-tool-workspace"><Suspense fallback={<p role="status">Loading…</p>}>
+      {toolPage && <div className="yard-source-workspace yard-source-tool-workspace" inert={mobile && sidebarOpen} aria-hidden={mobile && sidebarOpen}><Suspense fallback={<p role="status">Loading…</p>}>
         {(() => {
           const props = { route: pageRoute, navigate, hosts: [{ hostId: 'local', label: 'Local' }, ...hosts.map(host => ({ hostId: host.hostId, label: host.displayName }))],
             projects: [{ hostId: 'local', data }, ...remotes].flatMap(source =>
@@ -818,7 +820,7 @@ function App() {
           return pageRoute.startsWith('/settings') ? <SettingsPage {...props} /> : pageRoute.startsWith('/automations') ? <ScheduledPage {...props} /> : <PluginsPage {...props} />;
         })()}
       </Suspense></div>}
-      {chatMounted && <div className="yard-source-workspace" ref={workspace} hidden={toolPage} inert={toolPage}>
+      {chatMounted && <div className="yard-source-workspace" ref={workspace} hidden={toolPage} inert={toolPage || (mobile && sidebarOpen)} aria-hidden={toolPage || (mobile && sidebarOpen)}>
       <McpAppTabs value={id ? mcpAppTabs : null}>
       {id && title && <HeaderChatActions key={'header:' + route} pinned={threadSidebar?.pinnedIds.includes(id) ?? false}
         pending={!!confirmation} rename={() => titleControl.current?.edit()}
@@ -835,7 +837,7 @@ function App() {
         {(fault || historyFault) && <p role="alert">{fault ?? historyFault}</p>}
         {!id && data && !homeDestinationKnown && <p role="status">Choose a project for this chat.</p>}
         {stream ? <WorkspaceOutputLinks value={
-          { cwd: page?.thread?.cwd ?? '', open: file => panels.current?.openOutput(file), openPage: url => panels.current?.openPage(url),
+          { cwd: page?.thread?.cwd ?? '', hostId, threadId: stream.threadId, open: file => panels.current?.openOutput(file), openPage: url => panels.current?.openPage(url),
             openImages: (images, selectedId) => panels.current?.openImages(images, selectedId, { composer: () => composer.current, stream,
               turns: page?.turns, readHistory: () => imageHistory.current, title }) }}>
           <Transcript key={route} page={page} stream={stream} more={more} branch={branch} openChanges={hostId === 'local' ? openChanges : undefined}
@@ -902,6 +904,8 @@ function App() {
       </McpAppTabs>
       </div>}
     </div>
+    <button type="button" className="yard-source-sidebar-dismiss" aria-label="Close sidebar" tabIndex={-1}
+      aria-hidden={!mobile || !sidebarOpen} onClick={() => setSidebarOpen(false)} />
     {confirmation && <ArchiveConfirmation title={confirmation.target.title}
       cancel={() => { setConfirmation(undefined); confirmation.trigger.focus({ preventScroll: true }); }}
       accept={() => void requestArchive(confirmation.target, confirmation.trigger, confirmation.turnId).catch(reportFault)} />}

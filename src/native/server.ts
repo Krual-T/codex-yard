@@ -122,6 +122,18 @@ const brotliStartupBundles = new Set<string>([assets.shared, assets.application,
 
 async function readRendererAsset(file: string, path: string, webRenderer: boolean) {
   let content: Buffer = await readFile(file);
+  if (webRenderer && path === '/assets/katex-8f59025a783b.css') {
+    const fonts = new Map<string, string>();
+    for (const name of await readdir(dirname(file))) {
+      const match = /^(KaTeX_[\w-]+)-[a-f\d]+\.woff2?$/.exec(name);
+      if (match && (!fonts.has(match[1]!) || name.endsWith('.woff2'))) fonts.set(match[1]!, name);
+    }
+    content = Buffer.from(content.toString('utf8').replace(/url\(https:\/\/cdn\.openai\.com\/common\/fonts\/katex\/(KaTeX_[\w-]+)\.woff2\)format\("woff2"\)/g, (_url, name: string) => {
+      const font = fonts.get(name);
+      if (!font) throw new Error('Missing checked-in math font: ' + name);
+      return `url(./${font})format("${font.endsWith('.woff2') ? 'woff2' : 'woff'}")`;
+    }));
+  }
   if (webRenderer && path.endsWith('.js')) {
     content = adaptVisualizationModule(path, content);
     content = adaptThreadArchiveModule(path, content);
@@ -528,7 +540,7 @@ export async function createNativeWorkbench(options: Options = {}) {
   async function sessionToolsConfig(hostId: string, cwd: string, overrides: Record<string, unknown> = {}) {
     if (hostId !== 'local') return overrides;
     const { config } = await control.request('config/read', { includeLayers: false, cwd });
-    const installed = record(record(config).features).plugins === false ? [] : installedPluginIds(await plugins.request(hostId, 'plugin/installed', { cwds: [cwd] }));
+    const installed = record(record(config).features).plugins === false ? [] : installedPluginIds(await plugins.installedForSession(hostId, cwd, record(config)));
     const folded = nodeReplOverrides(record(config), overrides);
     return { ...hostTools.config, ...standalonePluginConfig(installed, folded.remaining),
       ...nodeReplConfig(folded.effective, sessionEnvironment, installed) };

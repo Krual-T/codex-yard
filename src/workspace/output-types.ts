@@ -29,20 +29,24 @@ export function pluginMentionSegments(text: string): (string | PluginMention)[] 
 export type OutputFile = {
   path: string;
   name: string;
-  preview: 'html' | 'text' | 'image' | null;
+  preview: 'html' | 'text' | 'image' | 'office' | 'pdf' | null;
 };
+
+export function outputPreview(name: string): OutputFile['preview'] {
+  return /\.(docx|xlsx|pptx)$/i.test(name) ? 'office' : /\.pdf$/i.test(name) ? 'pdf' :
+    outputFormats.html.test(name) ? 'html' : outputFormats.image.test(name) ? 'image' : outputFormats.text.test(name) ? 'text' : null;
+}
 
 const outputFormats = {
   html: /\.html?$/i,
-  text: /\.(md|txt|csv)$/i,
-  image: /\.(png|jpe?g|webp|gif|avif)$/i,
+  text: /\.(md|markdown|txt|csv)$/i,
+  image: /\.(png|jpe?g|webp|gif|avif|svg)$/i,
   download: /\.(pdf|docx|pptx|xlsx)$/i,
 };
 
 export function attachmentOutput(file: PromptAttachment): OutputFile {
   const { name, path } = file;
-  return { name, path, preview: file.image && outputFormats.image.test(name) ? 'image' :
-    outputFormats.text.test(name) ? 'text' : null };
+  return { name, path, preview: outputPreview(name) };
 }
 
 export function attachmentUrl(hostId: string, path: string, download = false, name?: string) {
@@ -62,8 +66,7 @@ export function workspaceOutputFromLink(href: string, cwd: string): OutputFile |
     const path = decodeURIComponent(url.pathname);
     if (!path.startsWith(directory) || /[\x00-\x1f\\]/.test(path)) return;
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const preview = outputFormats.html.test(name) ? 'html' : outputFormats.text.test(name) ? 'text' :
-      outputFormats.image.test(name) ? 'image' : null;
+    const preview = outputPreview(name);
     if (preview || outputFormats.download.test(name)) return { path, name, preview };
   } catch { /* The URL does not identify a workspace file. */ }
 }

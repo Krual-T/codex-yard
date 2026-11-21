@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TurnSummary } from '../lib/codex-protocol.ts';
-import { MessageNavigationHistory, NavigationTargetChanged, messageMarkers, turnMessageMarkers } from '../src/workspace/message-navigation-history.ts';
+import { MessageNavigationHistory, messageNavigationHistory, NavigationTargetChanged, messageMarkers, turnMessageMarkers } from '../src/workspace/message-navigation-history.ts';
 import { agentItem, fixtureTurn } from './fake-codex.ts';
 
 const user = (id: string, text = id) => ({ id, type: 'userMessage', content: [{ type: 'text', text }] });
@@ -21,6 +21,35 @@ function fixture(count: number) {
   return { history, turns, calls };
 }
 const signal = () => new AbortController().signal;
+
+test('directory reads share pending work, survive a leaving view, and reuse thirty seconds of history', async context => {
+  let now = 1000, reads = 0, release!: () => void;
+  context.mock.method(Date, 'now', () => now);
+  const gate = new Promise<void>(done => { release = done; });
+  const history = messageNavigationHistory('cache-host', 'chat', async () => {
+    reads++;
+    await gate;
+    return { data: [], nextCursor: null };
+  });
+  const leaving = new AbortController();
+  const first = history.index(leaving.signal), second = history.index(signal());
+  history.invalidate(true); // Initial connection joins the directory already being read.
+  leaving.abort(); release();
+  await assert.rejects(first, { name: 'AbortError' });
+  await second;
+  assert.equal(reads, 1);
+  const reentered = messageNavigationHistory('cache-host', 'chat', async () => { throw new Error('duplicate reader'); });
+  assert.equal(reentered, history);
+  await reentered.index(signal());
+  assert.equal(reads, 1);
+  now += 30_001;
+  await reentered.index(signal());
+  assert.equal(reads, 2);
+  history.invalidate();
+  await history.index(signal());
+  assert.equal(reads, 3);
+  assert.notEqual(messageNavigationHistory('other-host', 'chat', async () => ({ data: [], nextCursor: null })), history);
+});
 
 test('a complete metadata directory locates distant messages with an opaque anchored cursor and a nine-turn summary window', async () => {
   const { history, calls, turns } = fixture(237);

@@ -14,6 +14,7 @@ export type { GoalStatus, ThreadGoal } from './conversation-metrics.ts';
 type GoalSnapshot = { goal: ThreadGoal | null; loading: boolean; pending: 'status' | 'clear' | 'save' | null; error: string | null; revision: number };
 const empty: GoalSnapshot = { goal: null, loading: true, pending: null, error: null, revision: 0 };
 const goals = new Map<string, GoalSnapshot>();
+const reads = new Map<string, { revision: number; promise: Promise<void> }>();
 const listeners = new Map<string, Set<() => void>>();
 const scope = (hostId: string, threadId: string) => JSON.stringify([hostId, threadId]);
 function snapshot(key: string) { return goals.get(key) ?? empty; }
@@ -45,18 +46,25 @@ export function useConversationGoal(threadId: string | null | undefined, hostId 
   }, [key]);
   const getSnapshot = useCallback(() => snapshot(key), [key]);
   const state = useSyncExternalStore(subscribe, getSnapshot);
-  const refresh = useCallback(async () => {
-    if (!threadId) { update(key, { loading: false }); return; }
+  const refresh = useCallback(() => {
+    if (!threadId) { update(key, { loading: false }); return Promise.resolve(); }
     const revision = snapshot(key).revision;
-    try {
-      const reply = await request<{ goal: unknown }>('thread/goal/get', { threadId }, { hostId });
-      if (snapshot(key).revision !== revision) return;
-      const goal = readThreadGoal(reply.goal);
-      if (goal && goal.threadId !== threadId) throw new Error('The host returned a goal for another conversation.');
-      update(key, { goal, loading: false, error: null });
-    } catch (error) {
-      if (snapshot(key).revision === revision) update(key, { loading: false, error: error instanceof Error ? error.message : 'Failed to load goal' });
-    }
+    const pending = reads.get(key);
+    if (pending?.revision === revision) return pending.promise;
+    const promise = (async () => {
+      try {
+        const reply = await request<{ goal: unknown }>('thread/goal/get', { threadId }, { hostId });
+        if (snapshot(key).revision !== revision) return;
+        const goal = readThreadGoal(reply.goal);
+        if (goal && goal.threadId !== threadId) throw new Error('The host returned a goal for another conversation.');
+        update(key, { goal, loading: false, error: null });
+      } catch (error) {
+        if (snapshot(key).revision === revision) update(key, { loading: false, error: error instanceof Error ? error.message : 'Failed to load goal' });
+      }
+    })();
+    reads.set(key, { revision, promise });
+    void promise.finally(() => { if (reads.get(key)?.promise === promise) reads.delete(key); });
+    return promise;
   }, [hostId, key, threadId]);
   useEffect(() => {
     void refresh();

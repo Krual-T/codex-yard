@@ -1,4 +1,4 @@
-import type { ThreadItemSummary, TurnSummary } from '../../lib/codex-protocol.ts';
+import type { ThreadItemSummary, ThreadResponse, TurnSummary } from '../../lib/codex-protocol.ts';
 import { record } from '../native/protocol.ts';
 import { applyTurnItemEvent, isActivity } from './turn-item-events.ts';
 import { isSourceItem, type SourceItemsByTurn } from './conversation-sources-model.ts';
@@ -70,6 +70,7 @@ export class TurnStream {
   private sourceSnapshot = this.sourceItems;
   private historyRevision = 0;
   private readonly activityReads = new Map<string, Promise<ThreadItemSummary[]>>();
+  private attachment?: { result: Promise<ThreadResponse>; pending: boolean };
   private frame: number | undefined;
   private listening = false;
   constructor(threadId: string, hostId = 'local') { this.threadId = threadId; this.hostId = hostId; }
@@ -81,6 +82,18 @@ export class TurnStream {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
+
+  /** One attachment per view, shared by history and composer settings. A
+   * reconnect or settings write refreshes it; overlapping refreshes still join. */
+  resume(load: (threadId: string, hostId: string) => Promise<ThreadResponse>, refresh = false) {
+    if (this.attachment && (!refresh || this.attachment.pending)) return this.attachment.result;
+    const entry = { result: load(this.threadId, this.hostId), pending: true };
+    this.attachment = entry;
+    void entry.result.then(() => { entry.pending = false; }, () => {
+      if (this.attachment === entry) this.attachment = undefined;
+    });
+    return entry.result;
+  }
 
   connect() {
     if (this.listening) return;
@@ -110,6 +123,7 @@ export class TurnStream {
     if (event.source !== window || event.origin !== location.origin) return;
     const message = record(event.data);
     if (message.hostId !== this.hostId) return;
+    if (message.type === 'codex-app-server-connection-changed' && message.state !== 'connected') this.attachment = undefined;
     if (message.type === 'mcp-request') {
       const request = record(message.request), { threadId, turnId } = record(request.params), { id } = request;
       if ((request.method === 'mcpServer/elicitation/request' || request.method === 'item/tool/requestUserInput') &&

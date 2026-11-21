@@ -547,6 +547,7 @@ for await (const line of createInterface({input: process.stdin})) {
             await projectSettings.getByRole('button', { name: 'Change marker for ' + projectName, exact: true }).click();
             const markers = page.getByRole('dialog', { name: 'Project marker', exact: true });
             await markers.getByRole('button', { name: 'Use Purple', exact: true }).click();
+            await projectRow.locator('.yard-project-marker[data-marker-color="purple"]').waitFor();
             await markers.getByRole('button', { name: 'Pencil', exact: true }).click();
             await projectRow.locator('.yard-project-marker[data-marker-color="purple"]').waitFor();
             await page.waitForFunction(() => document.querySelector('[role="gridcell"] button[aria-label="Pencil"][aria-pressed="true"]'));
@@ -765,7 +766,10 @@ for await (const line of createInterface({input: process.stdin})) {
             await newTab.getByRole('button', { name: '更多工具', exact: true }).press('Enter');
             const openBottom = page.getByRole('menuitem', { name: '在底部面板打开终端', exact: true });
             await openBottom.waitFor();
-            await page.waitForFunction(() => document.activeElement?.textContent === '在底部面板打开终端');
+            await page.waitForFunction(() => {
+              const first = document.querySelector('[role="menu"]:popover-open [role^="menuitem"]:not(:disabled)');
+              return first !== null && first === document.activeElement;
+            });
             await page.keyboard.press('Escape');
             await openBottom.waitFor({ state: 'hidden' });
             await newTab.getByRole('button', { name: 'Terminal', exact: true }).click();

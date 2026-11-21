@@ -26,6 +26,7 @@ export function useQueuedMessages(threadId: string | undefined, hostId: string) 
   const [revision, setRevision] = useState(0);
   const [mode, setMode] = useState<FollowUpMode>('steer');
   const [error, setError] = useState<string>();
+  const reading = useRef(false);
   useEffect(() => {
     if (!threadId) return;
     let live = true;
@@ -33,8 +34,9 @@ export function useQueuedMessages(threadId: string | undefined, hostId: string) 
       if (event.source !== window || event.origin !== location.origin) return;
       const message = record(event.data);
       if (message.hostId !== hostId) return;
+      if (message.type === 'codex-app-server-connection-changed' && message.state !== 'connected') reading.current = false;
       if (message.type === 'mcp-notification' && message.method === 'thread/queue/changed' && record(message.params).threadId === threadId ||
-          message.type === 'codex-app-server-connection-changed' && message.state === 'connected') setRevision(value => value + 1);
+          message.type === 'codex-app-server-connection-changed' && message.state === 'connected' && !reading.current) setRevision(value => value + 1);
     };
     window.addEventListener('message', receive);
     void followUpMode().then(({ value }) => {
@@ -45,12 +47,13 @@ export function useQueuedMessages(threadId: string | undefined, hostId: string) 
   useEffect(() => {
     if (!threadId) return;
     let live = true;
+    reading.current = true;
     void listQueuedSubmissions(threadId, hostId).then(entries => {
-      if (live) { setItems(entries); setError(undefined); }
+      if (live) { reading.current = false; setItems(entries); setError(undefined); }
     }, failure => {
-      if (live) setError(failure instanceof Error ? failure.message : String(failure));
+      if (live) { reading.current = false; setError(failure instanceof Error ? failure.message : String(failure)); }
     });
-    return () => { live = false; };
+    return () => { live = false; reading.current = false; };
   }, [threadId, hostId, revision]);
   return { items, mode, error, refresh: () => setRevision(value => value + 1), setMode: async (next: FollowUpMode) => {
     await followUpMode(next);

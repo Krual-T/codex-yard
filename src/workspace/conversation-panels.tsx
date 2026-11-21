@@ -105,7 +105,7 @@ function Sidechat({ view, transferError, openOutput, openSubagent, openPage, ope
   const { stream } = view;
   return <AsyncQuestionsProvider stream={stream} history={page?.turns}>
     {(transferError || fault) && <p role="alert">{transferError ?? fault}</p>}
-    <WorkspaceOutputLinks value={{ cwd: page?.thread?.cwd ?? '', open: openOutput, openPage,
+    <WorkspaceOutputLinks value={{ cwd: page?.thread?.cwd ?? '', hostId: stream.hostId, threadId: stream.threadId, open: openOutput, openPage,
       openImages: (images, selectedId) => openImages(images, selectedId, { composer: () => composer.current, stream, turns: page?.turns,
         readHistory: () => imageHistory.current, title: page?.thread?.name ?? undefined, ownerTabId: tabId }) }}>
     <Transcript page={page} stream={stream} more={more} label="Side chat conversation" openSubagent={openSubagent}
@@ -590,7 +590,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
           hidden={!visible && !ownsImageComposer} data-image-composer-owner={ownsImageComposer ? '' : undefined}>
           {tool.kind === 'iab' ? visible && <IabBrowserPanel sessionId={parentId} request={requestIabBrowser} /> :
             tool.kind === 'mcp-app' ? <McpAppTabContent app={tool.app} /> :
-            tool.kind === 'output' ? <OutputPreview file={tool.file} hostId={hostId} /> : tool.kind === 'chat' ?
+            tool.kind === 'output' ? <OutputPreview file={tool.file} hostId={hostId} openFile={openOutput} openPage={openPage} /> : tool.kind === 'chat' ?
             <Sidechat view={tool.view} transferError={tool.error} openOutput={openOutput} openSubagent={openSubagent} openPage={openPage} openGoal={openGoal}
               openImages={openImages} tabId={id} /> :
             tool.kind === 'agent' ? <Sidechat view={tool.view} openOutput={openOutput} openSubagent={openSubagent} openPage={openPage} openGoal={openGoal}

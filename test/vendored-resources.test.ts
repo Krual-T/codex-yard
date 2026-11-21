@@ -27,4 +27,11 @@ test('a fresh host serves the checked-in interface, JavaScript, stylesheet and f
     assert.equal(response.status, 200, asset);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(join(rendererRoot, asset.slice(webRendererPrefix.length))));
   }
+  const mathStyle = await (await fetch(app.url + rendererAssets.katexStyle)).text();
+  const mathFonts = [...mathStyle.matchAll(/url\(([^)]+)\)/g)].map(match => match[1]!);
+  assert.ok(mathFonts.length >= 20);
+  for (const font of mathFonts) {
+    assert.match(font, /^\.\/KaTeX_[\w-]+\.woff2?$/);
+    assert.equal((await fetch(new URL(font, app.url + rendererAssets.katexStyle))).status, 200);
+  }
 });

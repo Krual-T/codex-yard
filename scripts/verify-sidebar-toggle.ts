@@ -75,7 +75,7 @@ async function windowZoom(zoom: number) {
 }
 
 try {
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
   page.on('pageerror', error => errors.push(error.message));
   page.on('crash', () => errors.push('Renderer crashed'));
   await page.goto(app.url, { waitUntil: 'commit' });

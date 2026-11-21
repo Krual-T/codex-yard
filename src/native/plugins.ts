@@ -241,7 +241,12 @@ export function createPlugins(options: Options) {
     }
     return forward ? forward() : options.request(hostId, method, params);
   }
-  return { settings, update, request, close };
+  return { settings, update, request, close,
+    installedForSession(hostId: string, cwd: string, config: ObjectValue) {
+      const params = { cwds: [cwd] };
+      return settings().cloudEnabled ? request(hostId, 'plugin/installed', params) : local(hostId, params, true, [config]);
+    },
+  };
 }
 
 function cachePath(sourceRoot: string, cacheRoot: string, path: string) {

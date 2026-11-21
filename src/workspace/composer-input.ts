@@ -24,8 +24,9 @@ export function attachedPrompt(text: string): { text: string; attachments: Promp
   if (boundary < 0) return { text, attachments: [] };
   const attachments: PromptAttachment[] = [];
   for (const line of text.slice(prefix.length, boundary).split('\n\n')) {
-    const match = /^## ([^\r\n]+?): (\/[^\r\n]+)(\nImage attachment: true)?$/.exec(line);
-    if (!match?.[1] || !match[2]?.endsWith('/' + match[1])) return { text, attachments: [] };
+    const match = /^## ([^\r\n]+?): ((?:\/|[a-zA-Z]:[\\/]|\\\\)[^\r\n]+)(\nImage attachment: true)?$/.exec(line);
+    if (!match?.[1] || !match[2] || /[\u0000-\u001f]/.test(match[2]) ||
+        !(match[2].startsWith('/') ? match[2] : match[2].replaceAll('\\', '/')).endsWith('/' + match[1])) return { text, attachments: [] };
     attachments.push({ name: match[1], path: match[2], image: !!match[3] });
   }
   return { text: text.slice(boundary + requestHeading.length, -1), attachments };

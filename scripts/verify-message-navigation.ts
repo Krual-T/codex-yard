@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createNativeWorkbench } from '../src/native/server.ts';
+import { webRendererPrefix } from '../src/native/visualizations.ts';
 import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/fake-codex.ts';
 
 const reference = process.argv.includes('--reference');
@@ -55,15 +56,15 @@ page.on('console', message => { if (message.type() === 'error') console.error(me
 const markers = () => reference ? page.locator('[data-thread-user-message-navigation-item-id]') : page.getByRole('navigation', { name: 'Message navigation', exact: true }).getByRole('button');
 async function layout(name: string) {
   await page.waitForTimeout(200);
-  const geometry = await page.locator('[data-thread-user-message-navigation-content]:visible').first().evaluate(async body => {
+  const geometry = await page.locator('[data-thread-user-message-navigation-content]:visible').first().evaluate(async (body, prefix) => {
     let node: HTMLElement | null = body.parentElement;
     while (node && !['auto', 'scroll'].includes(getComputedStyle(node).overflowY)) node = node.parentElement;
     if (!node) throw new Error('Missing conversation scroll container');
     const scroll = node.getBoundingClientRect(), content = body.getBoundingClientRect();
-    const original = await import('/web-renderer-v41/assets/' + 'floating-navigation-rail-25670fbf45eb.js');
+    const original = await import(prefix + '/assets/floating-navigation-rail-25670fbf45eb.js');
     return { gap: (content.left - scroll.left) / (scroll.width / node.offsetWidth || 1), width: scroll.width,
       originalVisible: original.i(node, body) as boolean };
-  });
+  }, webRendererPrefix);
   const visible = await markers().count() > 0 && await markers().first().isVisible();
   layouts.push({ name, ...geometry, visible });
   assert.equal(visible, geometry.gap >= 48, name + ': visibility follows the actual 48 CSS px gutter');

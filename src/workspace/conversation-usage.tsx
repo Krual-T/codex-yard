@@ -13,6 +13,7 @@ export type { AccountRateLimits, ContextUsage, RateLimitSnapshot, RateLimitWindo
 type AccountSnapshot = { value: AccountRateLimits | null; loading: boolean; error: string | null; revision: number };
 const emptyAccount: AccountSnapshot = { value: null, loading: true, error: null, revision: 0 };
 const accounts = new Map<string, AccountSnapshot>();
+const reads = new Map<string, { revision: number; promise: Promise<void> }>();
 const tokens = new Map<string, ThreadTokenUsage>();
 const accountListeners = new Map<string, Set<() => void>>(), tokenListeners = new Map<string, Set<() => void>>();
 const scope = (hostId: string, threadId: string | null | undefined) => JSON.stringify([hostId, threadId ?? '']);
@@ -61,16 +62,23 @@ export function useConversationUsage(threadId?: string | null, hostId = 'local')
   const subscribeAccount = useCallback((notify: () => void) => subscribe(accountListeners, hostId, notify), [hostId]);
   const readAccount = useCallback(() => accounts.get(hostId) ?? emptyAccount, [hostId]);
   const account = useSyncExternalStore(subscribeAccount, readAccount);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
     const current = accounts.get(hostId) ?? emptyAccount, revision = current.revision;
-    try {
-      const value = await request<AccountRateLimits>('account/rateLimits/read', {}, { hostId });
-      if ((accounts.get(hostId) ?? emptyAccount).revision !== revision) return;
-      publishAccount(hostId, { value, loading: false, error: null, revision: revision + 1 });
-    } catch (error) {
-      if ((accounts.get(hostId) ?? emptyAccount).revision !== revision) return;
-      publishAccount(hostId, { ...current, loading: false, error: error instanceof Error ? error.message : 'Failed to load usage' });
-    }
+    const pending = reads.get(hostId);
+    if (pending?.revision === revision) return pending.promise;
+    const promise = (async () => {
+      try {
+        const value = await request<AccountRateLimits>('account/rateLimits/read', {}, { hostId });
+        if ((accounts.get(hostId) ?? emptyAccount).revision !== revision) return;
+        publishAccount(hostId, { value, loading: false, error: null, revision: revision + 1 });
+      } catch (error) {
+        if ((accounts.get(hostId) ?? emptyAccount).revision !== revision) return;
+        publishAccount(hostId, { ...current, loading: false, error: error instanceof Error ? error.message : 'Failed to load usage' });
+      }
+    })();
+    reads.set(hostId, { revision, promise });
+    void promise.finally(() => { if (reads.get(hostId)?.promise === promise) reads.delete(hostId); });
+    return promise;
   }, [hostId]);
   useEffect(() => {
     void refresh();

@@ -1,4 +1,4 @@
-import { FileText, LoaderCircle, Paperclip, X } from 'lucide-react';
+import { FileText, LoaderCircle, Paperclip, RotateCw, X } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import type { PromptAttachment } from './composer-input.ts';
@@ -6,35 +6,46 @@ import { stageComposerFile } from './host.ts';
 import { attachmentUrl } from './output-types.ts';
 import { ImagePreview } from './conversation-images.tsx';
 
-type Upload = { id: string; name: string; file?: PromptAttachment };
-type Uploads = { scope: string; items: Upload[]; error?: string };
+type Upload = { id: string; name: string; file?: PromptAttachment; source?: File; error?: string };
+type Uploads = { scope: string; items: Upload[] };
 
 export function useComposerAttachments(scope: string, hostId: string) {
-  const [state, setState] = useState<Uploads>(() => ({ scope, items: [] }));
+  const context = hostId + '\0' + scope;
+  const [state, setState] = useState<Uploads>(() => ({ scope: context, items: [] }));
   const active = useRef<object | null>(null);
-  if (state.scope !== scope) setState({ scope, items: [] });
+  if (state.scope !== context) setState({ scope: context, items: [] });
   useLayoutEffect(() => {
     active.current = {};
     return () => { active.current = null; };
-  }, [scope]);
-  const items = state.scope === scope ? state.items : [];
+  }, [context]);
+  const items = state.scope === context ? state.items : [];
+
+  function upload(file: File, id: string, token: object) {
+    void stageComposerFile(file, hostId).then(staged => {
+      if (active.current !== token) return;
+      setState(previous => ({ ...previous, items: previous.items.map(row => row.id === id
+        ? { id, name: row.name, file: staged } : row) }));
+    }, error => {
+      if (active.current !== token) return;
+      setState(previous => ({ ...previous, items: previous.items.map(row => row.id === id
+        ? { ...row, error: error instanceof Error ? error.message : String(error) } : row) }));
+    });
+  }
 
   function add(files: File[]) {
     const token = active.current;
     if (!token || !files.length) return;
-    const added = files.map(file => ({ id: crypto.randomUUID(), name: file.name }));
-    setState(previous => ({ scope, items: [...previous.items, ...added] }));
-    files.forEach((file, index) => {
-      const { id } = added[index]!;
-      void stageComposerFile(file, hostId).then(staged => {
-        if (active.current !== token) return;
-        setState(previous => ({ ...previous, items: previous.items.map(row => row.id === id ? { ...row, file: staged } : row) }));
-      }, error => {
-        if (active.current !== token) return;
-        setState(previous => !previous.items.some(row => row.id === id) ? previous :
-          { ...previous, items: previous.items.filter(row => row.id !== id), error: error instanceof Error ? error.message : String(error) });
-      });
-    });
+    const added = files.map(file => ({ id: crypto.randomUUID(), name: file.name, source: file }));
+    setState(previous => ({ scope: context, items: [...previous.items, ...added] }));
+    added.forEach(row => upload(row.source, row.id, token));
+  }
+
+  function retry(id: string) {
+    const row = items.find(row => row.id === id);
+    const token = active.current;
+    if (!row?.source || !row.error || !token) return;
+    setState(previous => ({ ...previous, items: previous.items.map(row => row.id === id ? { ...row, error: undefined } : row) }));
+    upload(row.source, id, token);
   }
 
   function remove(ids: readonly string[]) {
@@ -44,17 +55,19 @@ export function useComposerAttachments(scope: string, hostId: string) {
 
   function restore(files: readonly PromptAttachment[]) {
     if (!files.length) return;
-    setState(previous => ({ scope, items: [...previous.items, ...files.filter(file => !previous.items.some(row =>
+    setState(previous => ({ scope: context, items: [...previous.items, ...files.filter(file => !previous.items.some(row =>
       file.generatedImage ? row.file?.generatedImage?.id === file.generatedImage.id : row.file?.path === file.path))
       .map(file => ({ id: file.generatedImage ? 'image-playground:' + file.generatedImage.id : crypto.randomUUID(), name: file.name, file }))] }));
   }
 
   function replaceGenerated(files: readonly PromptAttachment[]) {
-    setState(previous => ({ scope, items: [...previous.items.filter(row => !row.file?.generatedImage),
+    setState(previous => ({ scope: context, items: [...previous.items.filter(row => !row.file?.generatedImage),
       ...files.map(file => ({ id: 'image-playground:' + file.generatedImage!.id, name: file.name, file }))] }));
   }
 
-  return { items, pending: items.some(row => !row.file), error: state.scope === scope ? state.error : undefined, add, remove, restore, replaceGenerated };
+  const failed = items.find(row => row.error);
+  return { items, pending: items.some(row => !row.file), error: failed ? failed.name + ': ' + failed.error : undefined,
+    add, retry, remove, restore, replaceGenerated };
 }
 
 export function AttachmentPicker({ add, disabled, picker }: { add(files: File[]): void; disabled: boolean; picker: RefObject<HTMLInputElement | null> }) {
@@ -85,14 +98,16 @@ export function AttachmentPicker({ add, disabled, picker }: { add(files: File[])
   </>;
 }
 
-export function AttachmentCard({ name, file, remove, preview = true, hostId = 'local' }: {
-  name: string; file?: PromptAttachment; hostId?: string; preview?: boolean; remove?(): void;
+export function AttachmentCard({ name, file, error, retry, remove, preview = true, hostId = 'local' }: {
+  name: string; file?: PromptAttachment; error?: string; hostId?: string; preview?: boolean; retry?(): void; remove?(): void;
 }) {
   if (file?.image && preview) return <ImageAttachment file={file} hostId={hostId} remove={remove} />;
   return <span className="yard-source-attachment">
     <span className="yard-source-attachment-surface bg-surface-secondary rounded-2xl">
       <span className="yard-source-attachment-preview">
-        {file ? <FileText size={28} aria-hidden="true" /> : <LoaderCircle size={20} role="status" aria-label="Uploading" />}
+        {error ? <button type="button" className="yard-source-attachment-retry" title={error}
+          aria-label={'Retry upload ' + name} onClick={retry}><RotateCw size={20} aria-hidden="true" /><span>Retry upload</span></button>
+          : file ? <FileText size={28} aria-hidden="true" /> : <LoaderCircle size={20} role="status" aria-label="Uploading" />}
       </span>
       <span className="yard-source-attachment-name bg-surface"><Paperclip size={12} aria-hidden="true" /><span>{name}</span></span>
       {file && <a className="yard-source-attachment-download" href={attachmentUrl(hostId, file.path, true, name)} download={name} aria-label={name} />}

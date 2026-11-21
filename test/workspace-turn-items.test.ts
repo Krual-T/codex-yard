@@ -3,7 +3,35 @@ import { test } from 'node:test';
 import { applyTurnItemEvent } from '../src/workspace/turn-item-events.ts';
 import { mergeLiveTurns, TurnStream, type WorkspaceTurn } from '../src/workspace/turn-stream.ts';
 import { turnChanges } from '../src/workspace/turn-changes.ts';
-import type { ThreadItemSummary, TurnSummary } from '../lib/codex-protocol.ts';
+import type { ThreadItemSummary, ThreadResponse, TurnSummary } from '../lib/codex-protocol.ts';
+
+test('history and composer share one attachment through completion; refreshes join and failures can retry', async () => {
+  const stream = new TurnStream('thread', 'remote');
+  let resolve!: (value: ThreadResponse) => void;
+  let calls = 0;
+  const load = (threadId: string, hostId: string) => {
+    assert.equal(threadId, 'thread'); assert.equal(hostId, 'remote'); calls++;
+    return new Promise<ThreadResponse>(done => { resolve = done; });
+  };
+  const history = stream.resume(load);
+  assert.equal(stream.resume(load), history);
+  assert.equal(stream.resume(load, true), history);
+  resolve({ thread: { id: 'thread' } } as ThreadResponse);
+  await history;
+  assert.equal(stream.resume(load), history, 'composer after two paints reuses an already completed attachment');
+  assert.equal(calls, 1);
+  const refreshed = stream.resume(load, true);
+  assert.notEqual(refreshed, history);
+  assert.equal(stream.resume(load, true), refreshed);
+  resolve({ thread: { id: 'thread' } } as ThreadResponse);
+  await refreshed;
+  assert.equal(calls, 2);
+  await assert.rejects(stream.resume(async () => { throw new Error('disconnected'); }, true), /disconnected/);
+  const retried = stream.resume(load);
+  resolve({ thread: { id: 'thread' } } as ThreadResponse);
+  await retried;
+  assert.equal(calls, 3);
+});
 
 test('early command output and commentary survive a later item start, and persisted output replaces the live text', () => {
   let output = applyTurnItemEvent('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'first\n' });

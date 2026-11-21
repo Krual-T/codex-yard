@@ -1,6 +1,6 @@
 // Run under /tmp/agents-workbench-heavy.lock. No real model turn is submitted.
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -18,6 +18,8 @@ let browser: Browser | undefined;
 let page: Page | undefined;
 const errors: string[] = [], consoleErrors: string[] = [], checks: string[] = [];
 const report: Record<string, unknown> = { realDaemonUsed: false, checks, errors, consoleErrors };
+const sourceWorkspace = process.argv.includes('--source-workspace');
+report.renderer = sourceWorkspace ? 'React/TypeScript (reference 26.1013.40934)' : '26.1013.40934';
 async function capture(name: string) {
   if (!page || page.isClosed()) return;
   await writeFile(join(output, name + '.txt'), await page.locator('body').ariaSnapshot());
@@ -27,6 +29,7 @@ async function capture(name: string) {
     dom: await frame.evaluate(() => ({ html: document.documentElement.outerHTML.slice(0,4000), ready: document.readyState })).catch(String) })));
 }
 try {
+  if (process.env.AGENTS_TEST_MASKED_APP) { assert.deepEqual(await readdir(process.env.AGENTS_TEST_MASKED_APP), []); report.desktopInstallationUnavailable = true; }
   const threadId = '00000000-0000-4000-8000-000000000176';
   const path = join(root, 'interactive.html');
   await writeFile(path, `<div id="verification-visualization" class="card">
@@ -51,7 +54,7 @@ root.querySelector('#follow-up').addEventListener('click',()=>window.openai.send
     turns: [fixtureTurn('visualization-turn', [agentItem('visualization-answer', '可视化开始\n\nvisualize' + JSON.stringify({ path, mode: 'wide' }) + '\n\n可视化结束')])] }));
   const dataDir = join(root, 'data');
   if (process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT) await cp(process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT, join(dataDir, 'configuration-snapshot'), { recursive: true });
-  app = await createNativeWorkbench({ port: 0, dataDir, workspace: root, socketPath: fake.socketPath, codexHome: join(root, 'codex'),
+  app = await createNativeWorkbench({ port: 0, dataDir, workspace: root, socketPath: fake.socketPath, codexHome: join(root, 'codex'), sourceWorkspace,
     hostCatalog: { hosts: [], projects: [], assignments: {} },
     httpFetch: async () => new Response('External telemetry disabled for fixture', { status: 503 }) });
   browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ?? join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'),
@@ -85,28 +88,49 @@ root.querySelector('#follow-up').addEventListener('click',()=>window.openai.send
   checks.push('The sandbox CSP blocks requests to Workbench APIs');
   await page.reload({ waitUntil: 'commit' });
   await frame.locator('#total').filter({ hasText: '70' }).waitFor({ timeout: 60000 });
-  checks.push('Refresh restores interaction state through the official renderer');
+  checks.push('Refresh restores interaction state through the renderer');
+  // Change state after hydration: expanding must retain the latest value,
+  // including globals updates before another reload.
+  await frame.getByRole('button', { name: '增加', exact: true }).click();
+  await frame.locator('#total').filter({ hasText: '80' }).waitFor();
   await frame.getByRole('heading', { name: '交互可视化验收' }).hover();
-  await page.getByRole('button', { name: '展开可视化预览', exact: true }).click();
+  await page.getByRole('button', { name: /^(?:展开可视化预览|Expand visualization)$/ }).click();
   await page.getByRole('dialog').waitFor();
   await capture('02-expanded');
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await frame.locator('#total').filter({ hasText: '70' }).waitFor();
-  checks.push('The original wide preview expands and closes without losing state');
+  await frame.locator('#total').filter({ hasText: '80' }).waitFor();
+  checks.push('The wide preview expands and closes without losing state');
   await frame.getByRole('button', { name: '继续分析', exact: true }).click();
   await page.getByRole('dialog').waitFor();
   assert.equal(fake.calls('turn/start').length, 0);
   await capture('02-follow-up-confirmation');
   await page.keyboard.press('Escape');
-  checks.push('Follow-up actions require the original confirmation dialog');
+  assert.equal(fake.calls('turn/start').length, 0);
+  checks.push('Cancelling the follow-up leaves the conversation untouched');
+  if (sourceWorkspace) {
+    await frame.getByRole('button', { name: '继续分析', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.yard-source-visualization-confirm'));
+    assert.equal(fake.calls('turn/start').length, 1);
+    assert.equal(JSON.stringify(fake.calls('turn/start')[0]!.params).includes('分析当前数量 8'), true);
+    checks.push('Confirming the follow-up submits exactly one turn to the same conversation');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.getByRole('button', { name: 'Expand visualization', exact: true }).click();
+    await page.getByRole('dialog').waitFor();
+    assert.notEqual(await page.getByRole('dialog').evaluate(dialog => getComputedStyle(dialog).backgroundColor), 'rgb(255, 255, 255)');
+    await capture('02-dark-expanded');
+    await page.keyboard.press('Escape');
+    await frame.locator('#total').filter({ hasText: '80' }).waitFor();
+    checks.push('Dark appearance and the latest widget state survive expansion');
+  }
   await page.setViewportSize({ width: 402, height: 874 });
   await capture('03-mobile');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   checks.push('402px layout has no horizontal overflow');
   await rm(path);
   await page.reload({ waitUntil: 'commit' });
-  await page.getByText('可视化内部发生错误', { exact: true }).waitFor({ timeout: 60000 });
+  await page.getByText(/^(?:可视化内部发生错误|An error occurred inside the visualization)$/).waitFor({ timeout: 60000 });
   await page.getByText('可视化结束', { exact: true }).waitFor();
   await capture('04-missing-file');
   checks.push('An unavailable source displays the original error and keeps the chat readable');

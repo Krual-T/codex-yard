@@ -178,8 +178,8 @@ export async function readTurnActivity(threadId: string, turnId: string, hostId 
   return [...items.values()];
 }
 
-/** Fill the gap back to the last observed turn, then recover active progress.
- * Reading metadata alone neither subscribes nor restores a running transcript. */
+/** Fill the gap back to the last observed turn. Runtime attachment and activity
+ * hydration run separately so these summaries can be displayed immediately. */
 export async function recoverConversation(threadId: string, hostId: string, anchor?: string) {
   let latest = await history(threadId, null, hostId);
   const cursors = new Set<string>();
@@ -190,9 +190,7 @@ export async function recoverConversation(threadId: string, hostId: string, anch
     const older = await history(threadId, cursor, hostId);
     latest = { ...latest, turns: [...older.turns, ...latest.turns], nextCursor: older.nextCursor };
   }
-  const turns = await Promise.all(latest.turns.map(async turn => turn.status === 'inProgress' && turn.itemsView !== 'full'
-    ? { ...turn, items: await readTurnActivity(threadId, turn.id, hostId), itemsView: 'full' } : turn));
-  return { ...latest, turns };
+  return latest;
 }
 
 export type ComposerModel = ModelSummary & {
@@ -282,7 +280,7 @@ export function onThreadSettings(threadId: string, update: (settings: ThreadSett
 
 async function ensureSignedIn(hostId = 'local') {
   const account = await request<Account>('account/read', { refreshToken: false }, { hostId });
-  if (account.requiresOpenaiAuth) throw new Error('Sign in to Codex to send a message.');
+  if (account.requiresOpenaiAuth && !account.account) throw new Error('Sign in to Codex to send a message.');
 }
 
 export async function stageComposerFile(file: File, hostId = 'local'): Promise<PromptAttachment> {

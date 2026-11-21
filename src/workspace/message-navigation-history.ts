@@ -10,6 +10,17 @@ export type MessageMarker = {
 export type NavigationWindow = { turns: TurnSummary[]; before: boolean; after: boolean };
 type TurnPage = Page<TurnSummary> & { backwardsCursor?: string | null };
 export type FetchNavigationTurns = (params: Record<string, unknown>) => Promise<TurnPage>;
+const directories = new Map<string, MessageNavigationHistory>();
+
+/** Preserve the original rail's 30-second cache across same-page navigation. */
+export function messageNavigationHistory(hostId: string, threadId: string, fetchTurns: FetchNavigationTurns) {
+  const key = JSON.stringify([hostId, threadId]);
+  const history = directories.get(key) ?? new MessageNavigationHistory(fetchTurns);
+  directories.delete(key);
+  directories.set(key, history);
+  if (directories.size > 32) directories.delete(directories.keys().next().value!);
+  return history;
+}
 
 export const messageNavigationId = (turnId: string, itemId?: string) => JSON.stringify([turnId, itemId ?? null]);
 const clip = (text: string) => {
@@ -67,16 +78,34 @@ export class MessageNavigationHistory {
   private readonly fetchTurns: FetchNavigationTurns;
   private readonly cursors = new Map<string, string | null>();
   private readonly pending = new Map<string, Promise<TurnSummary>>();
+  private indexing?: Promise<void>;
+  private indexedAt?: number;
+  private revision = 0;
 
   constructor(fetchTurns: FetchNavigationTurns) { this.fetchTurns = fetchTurns; }
 
+  invalidate(reusePending = false) {
+    if (reusePending && this.indexing) return;
+    this.indexedAt = undefined; this.revision++;
+  }
+
   async index(signal: AbortSignal) {
+    signal.throwIfAborted();
+    while (this.indexedAt === undefined || Date.now() - this.indexedAt >= 30_000) {
+      // A leaving view aborts its own publication, not another view's shared read.
+      this.indexing ??= this.readIndex().finally(() => { this.indexing = undefined; });
+      await this.indexing;
+      signal.throwIfAborted();
+    }
+    return { locations: this.locations, complete: this.complete };
+  }
+
+  private async readIndex() {
+    const requested = this.revision;
     const locations: MessageLocation[] = [], seen = new Set<string>(), ids = new Set<string>();
     let cursor: string | null = null, complete = false;
     for (let page = 0; page < 10; page++) {
-      signal.throwIfAborted();
       const response = await this.fetchTurns({ cursor, limit: 100, sortDirection: 'desc', itemsView: 'notLoaded' });
-      signal.throwIfAborted();
       response.data.forEach((turn, offset) => {
         if (ids.has(turn.id)) return;
         ids.add(turn.id);
@@ -87,10 +116,11 @@ export class MessageNavigationHistory {
       if (seen.has(cursor)) throw new Error('The host returned a repeated navigation cursor.');
       seen.add(cursor);
     }
+    if (requested !== this.revision) return;
     this.cursors.clear();
     this.locations = locations.reverse();
     this.complete = complete;
-    return { locations: this.locations, complete };
+    this.indexedAt = Date.now();
   }
 
   private async cursor(location: MessageLocation, signal: AbortSignal) {

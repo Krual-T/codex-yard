@@ -44,28 +44,27 @@ AGENTS_CODEX_SOCKET=/home/alice/.codex/app-server-control/app-server-control.soc
 
 ## Windows 桌面端连接 WSL
 
-已验证的 Windows App 在“本机使用 WSL”模式下会另启 stdio 后端。要让它连接已有 daemon，可在 WSL 的回环地址提供一个 TCP 到 Unix socket 的字节转发入口，再让 App 通过 WebSocket 连接。
+已验证的 Windows App 在“本机使用 WSL”模式下会另启 stdio 后端。要让它连接已有 daemon，在 WSL 的回环地址运行仓库维护的 WebSocket 入口，再让 App 连接它。
 
-以下 Node 24 TypeScript 示例负责转发协议数据。把它放在自己的服务目录，由独立于桌面 App 的启动入口托管：
+在安装好依赖的 Yard 仓库中运行，由独立于桌面 App 的常驻服务托管：
 
-```ts
-import { createServer, createConnection } from 'node:net';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
-
-const home = process.env.CODEX_HOME || join(homedir(), '.codex');
-const socketPath = join(home, 'app-server-control/app-server-control.sock');
-createServer(client => {
-  const upstream = createConnection(socketPath);
-  client.on('error', () => upstream.destroy());
-  upstream.on('error', () => client.destroy());
-  client.on('close', () => upstream.destroy());
-  upstream.on('close', () => client.destroy());
-  client.pipe(upstream).pipe(client);
-}).listen(18766, '127.0.0.1');
+```bash
+export CODEX_HOME="$HOME/.codex"
+npm run backend:forward -- --port 18766 \
+  --socket "$CODEX_HOME/app-server-control/app-server-control.sock" \
+  --attachment-directory "$CODEX_HOME/attachments" \
+  --windows-wsl-attachments
 ```
 
-这个入口把访问交给执行转发进程的 Linux 用户，只应绑定本机回环地址。远程访问继续使用已有的 SSH 或认证隧道。WSL 镜像网络可通过 Windows `127.0.0.1` 访问；其他网络模式需要先验证 Windows 到 WSL 的 localhost 转发。
+入口固定绑定 `127.0.0.1`，校验本机 Host，并拒绝所有带 Origin 的 WebSocket 握手，只供原生客户端使用。浏览器继续连接 Yard。访问权限属于执行入口的 Linux 用户；远程访问继续使用已有 SSH 或认证隧道。WSL 镜像网络可通过 Windows `127.0.0.1` 访问；其他网络模式需要先验证 Windows 到 WSL 的 localhost 转发。`--pid-file /absolute/path/forwarder.pid` 可供现有进程管理脚本使用。
+
+入口一对一连接原 daemon，保留初始化、请求 ID、通知及审批协议。普通请求保持发送顺序；审批回包可以在其他输入复制附件时送达。它不启动第二个后端，也不改变 `CODEX_HOME`。
+
+`--windows-wsl-attachments` 只用于同一台 Windows 与 WSL。收到 `turn/start`、`turn/steer` 或 `thread/queue/add` 的 Windows 本地图片和已识别附件说明时，入口通过 `wslpath` 定位文件，先复制到 `CODEX_HOME/attachments/handoff-*/`，再一致更新 `localImage` 和生成的附件头。用户正文保持原样。文件上限沿用 64 MiB，目录及文件分别为 `0700`、`0600`；复制完成才向 daemon 发送，失败返回同 ID 的明确错误。原 Temp 文件可以随后删除，WSL 副本随会话一起备份。已有 POSIX 路径与内联图片继续原样传递；含位置注解、无法安全改写的附件头会明确拒绝。
+
+跨物理主机不能通过客户端路径取得文件。默认入口会拒绝 Windows 附件路径；在这种连接中使用原版 App 具备上传能力的远端模式，或使用 Yard 的浏览器上传。Yard 从粘贴、拖放或选择取得文件字节，经已有 HTTP 上传及 SSH 附件传输后发送目标路径。上传失败的文件留在当前草稿，提供重试和移除；全部完成或主动移除失败项后才能发送。未上传完成的原始 `File` 仅保留在当前页面，关闭或刷新页面后需要重新选择。
+
+此入口目前验证 Linux/WSL 后端；不能据此推断 macOS 或 Windows 原生后端兼容。
 
 在启动 Windows App 的 PowerShell 环境中设置：
 
