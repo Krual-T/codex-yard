@@ -36,7 +36,13 @@ async function echo(port: number, payload: string) {
 
 test('forwarding carries TCP bytes, detects receiver port conflicts, and cleans up open connections on stop', async t => {
   const sourceSockets = new Set<Socket>();
-  const source = createServer(socket => { sourceSockets.add(socket); socket.on('close', () => sourceSockets.delete(socket)); socket.pipe(socket); });
+  const source = createServer(socket => {
+    sourceSockets.add(socket);
+    socket.on('close', () => sourceSockets.delete(socket));
+    // WSL may reset the fixture's upstream socket when forwarding closes it.
+    socket.on('error', error => assert.equal((error as NodeJS.ErrnoException).code, 'ECONNRESET'));
+    socket.pipe(socket);
+  });
   const servicePort = await listen(source), localPort = await unusedPort();
   let persisted: PortForwardRule[] = [];
   const manager = new PortForwarding({ hosts: new Map(), save: async rules => { persisted = rules; } });
@@ -49,7 +55,11 @@ test('forwarding carries TCP bytes, detects receiver port conflicts, and cleans 
   await manager.request({ operation: 'save', rule: rule(localPort, servicePort, 'duplicate') });
   await assert.rejects(manager.request({ operation: 'start', id: 'duplicate' }), /端口已有转发/);
   const active = createConnection(localPort, '127.0.0.1');
-  await once(active, 'connect'); const closed = once(active, 'close');
+  await once(active, 'connect');
+  const closed = new Promise<void>((resolve, reject) => {
+    active.once('close', () => resolve());
+    active.once('error', (error: NodeJS.ErrnoException) => { if (error.code !== 'ECONNRESET') reject(error); });
+  });
   await manager.request({ operation: 'stop', id: 'fixture' }); await closed;
   await assert.rejects(echo(localPort, 'closed'), /ECONNREFUSED/);
   const restored = new PortForwarding({ hosts: new Map(), rules: persisted, save: async () => {} });
