@@ -1543,7 +1543,7 @@ async function verifyTimeline(url: string) {
       if (!await sourceFile.isVisible() && await summaryToggle.getAttribute('aria-expanded') === 'false') await summaryToggle.click();
       await sourceFile.click();
       await page.getByText('Fixture attachment contents.', { exact: true }).waitFor();
-      assert.ok(await page.getByRole('link', { name: 'Download output', exact: true }).isVisible());
+      assert.ok(await page.getByRole('link', { name: source ? 'Download file' : 'Download output', exact: true }).isVisible());
       await paneSnapshot('sources-attachment');
       await page.locator('.yard-source-labeled-tab[data-active="true"] > [data-app-shell-tab-close-button]').click();
       if (preview) {

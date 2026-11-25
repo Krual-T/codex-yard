@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TurnSummary } from '../lib/codex-protocol.ts';
-import { MessageNavigationHistory, messageNavigationHistory, NavigationTargetChanged, messageMarkers, turnMessageMarkers } from '../src/workspace/message-navigation-history.ts';
+import { MessageNavigationHistory, messageNavigationHistory, NavigationTargetChanged, messageMarkers, messageNavigationId, turnMessageMarkers } from '../src/workspace/message-navigation-history.ts';
 import { agentItem, fixtureTurn } from './fake-codex.ts';
 
 const user = (id: string, text = id) => ({ id, type: 'userMessage', content: [{ type: 'text', text }] });
@@ -106,6 +106,39 @@ test('placeholder identity survives hydration and known live turns supersede cac
   const known: TurnSummary = { ...turns[0]!, items: [user('prompt-0', 'Live updated')] };
   const after = messageMarkers(history.locations, [known], history.previews);
   assert.equal(before[0]?.id, after[0]?.id); assert.equal(after[0]?.prompt, 'Live updated');
+});
+
+test('plan markers have independent anchors and preserve each user message response', () => {
+  const turn = fixtureTurn('planned', [user('first', 'Create a plan'),
+    { id: 'first-plan', type: 'plan', text: '# First plan\n\nDo the first thing.' },
+    agentItem('first-answer', 'Plan ready'), user('steer', 'Make it smaller'),
+    { id: 'empty-plan', type: 'plan', text: '   ' },
+    { id: 'revised-plan', type: 'plan', text: '## Revised plan\n\nDo less.' }, agentItem('second-answer', 'Revised')]);
+  const markers = turnMessageMarkers(turn);
+  assert.deepEqual(markers.map(marker => [marker.kind, marker.prompt, marker.response]), [
+    [undefined, 'Create a plan', 'Plan ready'], ['plan', 'First plan', '# First plan\n\nDo the first thing.'],
+    [undefined, 'Make it smaller', 'Revised'], ['plan', 'Revised plan', '## Revised plan\n\nDo less.'],
+  ]);
+  assert.equal(markers[0]?.id, messageNavigationId(turn.id));
+  assert.equal(markers[1]?.id, messageNavigationId(turn.id, 'first-plan'));
+  assert.equal(markers[2]?.id, messageNavigationId(turn.id, 'steer'));
+  const planFirst = turnMessageMarkers(fixtureTurn('unusual-order', [
+    { id: 'plan', type: 'plan', text: 'A plan before a prompt' }, user('later'),
+  ]));
+  assert.equal(planFirst[1]?.id, messageNavigationId('unusual-order'));
+});
+
+test('plans in a historical preview use the existing seek window and marker identity', async () => {
+  const { history, turns, calls } = fixture(20);
+  turns[3]!.items.push({ id: 'saved-plan', type: 'plan', text: '# Saved plan\n\nUse the earlier work.' });
+  await history.index(signal());
+  await history.preview('turn-3', signal());
+  const marker = messageMarkers(history.locations, [], history.previews).find(marker => marker.kind === 'plan');
+  assert.equal(marker?.id, messageNavigationId('turn-3', 'saved-plan'));
+  assert.equal(marker?.prompt, 'Saved plan');
+  const window = await history.around(marker!.turnId, signal());
+  assert.ok(window.turns.some(turn => turn.id === 'turn-3' && turn.items.some(item => item.id === 'saved-plan')));
+  assert.ok(calls.every(call => call.itemsView !== 'full'));
 });
 
 test('a reverted target fails explicitly and an aborted seek cannot publish an old window', async () => {

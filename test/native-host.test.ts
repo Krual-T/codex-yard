@@ -122,7 +122,8 @@ test('startup sidebar reads current bounded metadata before renderer ready throu
     return (await client.until(message => message.requestId === requestId)).body;
   };
   const first = await read('startup-1');
-  assert.deepEqual(first.threads, [{ id: 'first', title: 'First title', projectId: null, recencyAt: 1700000000 }]);
+  assert.deepEqual(first.threads, [{ id: 'first', title: 'First title', projectId: null, cwd: h.root,
+    createdAt: 1700000000, recencyAt: 1700000000 }]);
   assert.equal(first.locale, 'zh-CN');
   const request = h.fake.calls('thread/list').at(-1)!;
   assert.equal(request.params.limit, 50);
@@ -1693,6 +1694,35 @@ test('a first send while prewarm cleanup reads history prevents deletion', async
   assert.match((await deletion).error.message, /未使用/);
   assert.equal(h.fake.calls('thread/delete').length, 0);
   assert.ok(h.fake.threads.has(thread.id));
+});
+
+test('explicit permanent deletion requires matching confirmation, preserves active chats and keeps prewarm cleanup guarded', async t => {
+  const h = await fixture(t), client = await h.connect();
+  for (const id of ['normal', 'running', 'failure']) h.fake.threads.set(id, fixtureThread(id, h.root, {
+    status: id === 'running' ? { type: 'active', activeFlags: ['waitingOnUserInput'] } : { type: 'idle' },
+    turns: [fixtureTurn('saved-history')],
+  }));
+  h.fake.handlers.set('thread/delete', params => {
+    if (params.threadId === 'failure') throw new Error('Synthetic permanent delete failure');
+    assert.equal(params.confirmedThreadId, undefined, 'renderer confirmation is not forwarded to the backend protocol');
+    h.fake.threads.delete(String(params.threadId)); return {};
+  });
+  assert.ok((await client.rpc(200, 'thread/delete', { threadId: 'normal' })).error, 'ordinary delete retains the empty-prewarm guard');
+  async function explicit(id: number, method: string, params: Record<string, unknown>) {
+    client.send({ type: 'thread-permanent-delete', hostId: 'local', request: { id, method, params } });
+    return (await client.until(message => message.type === 'mcp-response' && message.message.id === id)).message;
+  }
+  assert.ok((await explicit(201, 'thread/archive', { threadId: 'normal', confirmedThreadId: 'normal' })).error);
+  assert.ok((await explicit(202, 'thread/delete', { threadId: 'normal' })).error);
+  assert.ok((await explicit(203, 'thread/delete', { threadId: 'normal', confirmedThreadId: 'another' })).error);
+  assert.ok((await explicit(204, 'thread/delete', { threadId: 'running', confirmedThreadId: 'running' })).error);
+  assert.equal(h.fake.calls('thread/delete').length, 0);
+  assert.ok((await explicit(205, 'thread/delete', { threadId: 'failure', confirmedThreadId: 'failure' })).error);
+  assert.equal(h.fake.threads.has('failure'), true);
+  assert.deepEqual((await explicit(206, 'thread/delete', { threadId: 'normal', confirmedThreadId: 'normal' })).result, {});
+  assert.equal(h.fake.threads.has('normal'), false);
+  assert.equal(h.fake.threads.has('running'), true);
+  assert.equal(h.fake.calls('thread/delete').length, 2);
 });
 
 test('persisted Chinese drafts retain native values and reject stale writes', () => {

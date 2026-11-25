@@ -2,12 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { activityRange, turnTimeline } from '../src/workspace/turn-timeline.ts';
 import { mergeLiveTurns, TurnStream } from '../src/workspace/turn-stream.ts';
+import { isActivity } from '../src/workspace/turn-item-events.ts';
 import type { ThreadItemSummary, TurnSummary } from '../lib/codex-protocol.ts';
 
 const prompt = (id: string): ThreadItemSummary => ({ id, type: 'userMessage' });
 const progress = (id: string): ThreadItemSummary => ({ id, type: 'agentMessage', phase: 'commentary', text: id });
 const command = (id: string): ThreadItemSummary => ({ id, type: 'commandExecution' });
 const answer = { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: 'Done.' };
+
+test('only commentary is grouped as Work; partial answers keep independent assistant blocks', () => {
+  const partial = { id: 'partial', type: 'agentMessage', phase: 'partial_answer', text: 'An answer before the tool resumes.' };
+  assert.equal(isActivity(partial), false);
+  const blocks = turnTimeline([prompt('first'), partial, progress('checking'), answer], true);
+  assert.deepEqual(blocks.map(block => [block.kind, block.key]),
+    [['prompt', 'first'], ['answer', 'partial'], ['activity', 'work:partial'], ['answer', 'answer']]);
+});
 
 test('follow-ups split activity at their actual position and retain independent Work ranges', () => {
   const items = [prompt('first'), progress('before'), command('command-before'), prompt('follow-up'),

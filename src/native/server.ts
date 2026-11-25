@@ -729,7 +729,7 @@ export async function createNativeWorkbench(options: Options = {}) {
         response.end(request.method === 'HEAD' ? undefined : useGzip ? entry.compressed : entry.content);
         return;
       }
-      if (options.sourceWorkspace && /^\/source-chunks\/(?:(?:output-files|port-forwarding-view)-[a-z0-9]+\.js|terminal-runtime-[a-z0-9]+\.(?:js|css)|project-emojis-[a-f0-9]{12}\.json)$/i.test(path) &&
+      if (options.sourceWorkspace && /^\/source-chunks\/(?:(?:output-files|port-forwarding-view|document-network-worker|native-file-tree)-[a-z0-9]+\.js|terminal-runtime-[a-z0-9]+\.(?:js|css)|project-emojis-[a-f0-9]{12}\.json)$/i.test(path) &&
           (request.method === 'GET' || request.method === 'HEAD')) {
         const chunk = join(projectRoot, '.local', path.slice(1));
         const cached = await rendererCache.load('source:' + chunk, () => readFile(chunk), true);
@@ -960,10 +960,12 @@ export async function createNativeWorkbench(options: Options = {}) {
       else await connection.respond(message.response.id, message.response.result);
       return;
     }
-    if ((message.type === 'mcp-request' || message.type === 'thread-prewarm-start') && message.request) {
+    if ((message.type === 'mcp-request' || message.type === 'thread-prewarm-start' || message.type === 'thread-permanent-delete') && message.request) {
       const { method, id } = message.request;
       const isPrewarm = message.type === 'thread-prewarm-start';
+      const isPermanentDelete = message.type === 'thread-permanent-delete';
       if (isPrewarm && method !== 'thread/start') throw new Error('预热通道只接受 thread/start');
+      if (isPermanentDelete && method !== 'thread/delete') throw new Error('永久删除通道只接受 thread/delete');
       const params = { ...message.request.params };
       let requestParams = message.request.params == null ? message.request.params : params;
       if (fileMethods.has(method)) {
@@ -977,7 +979,15 @@ export async function createNativeWorkbench(options: Options = {}) {
         throw new Error('保存侧边对话需要该主机运行 Codex CLI 0.169.1 或更新版本；请先更新后端进程。');
       }
       if (method === 'thread/delete') {
-        await guardPrewarmDelete(hostId, String(params.threadId), connection);
+        if (isPermanentDelete) {
+          if (typeof params.threadId !== 'string' || params.confirmedThreadId !== params.threadId) throw new Error('请确认要永久删除的对话');
+          const { thread } = await connection.request('thread/read', { threadId: params.threadId, includeTurns: false });
+          if (thread.id !== params.threadId || !['idle', 'notLoaded', 'systemError'].includes(thread.status.type)) {
+            throw new Error('请先停止运行中的对话，再永久删除');
+          }
+          delete params.confirmedThreadId;
+          requestParams = params;
+        } else await guardPrewarmDelete(hostId, String(params.threadId), connection);
       }
       if (options.sourceWorkspace && (method === 'thread/start' || method === 'thread/settings/update') &&
           typeof params.yardPermissionChoice === 'string') {

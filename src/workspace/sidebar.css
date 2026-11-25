@@ -1,0 +1,35 @@
+.yard-source-thread .yard-sidebar-thread-title { flex: 1 1 auto; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.yard-sidebar-thread-title > span { display: inline-block; vertical-align: top; min-width: 100%; }
+.yard-source-thread .yard-sidebar-status-rail { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 0 auto; margin-inline-start: auto; overflow: visible; }
+.yard-sidebar-status-rail .yard-source-pinned-spinner { margin-inline-start: 0; }
+.yard-sidebar-status-rail:empty { display: none; }
+.yard-sidebar-thread-error, .yard-source-thread-menu .yard-sidebar-danger { color: var(--color-text-danger, #e5484d); }
+.yard-source-thread-group:is(:hover, :focus-within, :has(.yard-source-thread-quick[data-menu-open])) .yard-sidebar-status-rail { visibility: hidden; }
+.yard-sidebar-thread-card { position: fixed; inset: auto; margin: 0; z-index: 50; width: min(360px, calc(100vw - 24px)); padding: 14px; border: 1px solid var(--color-border-overlay); border-radius: 14px; box-shadow: var(--shadow-dropdown-overlay); font: 13px/1.5 var(--font-ui-family, var(--font-sans-default)); color: var(--color-text-primary); overflow-wrap: anywhere; user-select: text; }
+.yard-sidebar-thread-card strong { display: block; font-size: 14px; font-weight: 550; max-height: 12em; overflow: auto; white-space: pre-wrap; }
+.yard-sidebar-thread-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin-top: 10px; }
+.yard-sidebar-thread-card dt { color: var(--color-text-secondary); }
+.yard-sidebar-thread-card dd { margin: 0; }
+.yard-sidebar-thread-card p { margin-top: 10px; }
+.yard-sidebar-toolbar { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0 14px 0 8px; margin-top: 16px; color: var(--yard-sidebar-section); font-size: 13px; }
+.yard-sidebar-toolbar > button, .yard-sidebar-section-heading > button:last-of-type[aria-haspopup] { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px; }
+.yard-sidebar-toolbar > button:hover, .yard-sidebar-section-heading > button:last-of-type[aria-haspopup]:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-nav h2.yard-sidebar-section-heading { margin-right: 4px; gap: 4px; }
+.yard-sidebar-section-heading .yard-source-projects-toggle { flex: 1; min-width: 0; }
+.yard-sidebar-section-heading .yard-source-projects-toggle > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yard-sidebar-menu-label { padding: 2px 8px; font-size: 12px; color: var(--color-text-tertiary); }
+.yard-sidebar-section-name { display: grid; gap: 8px; margin-block-start: 12px; }
+.yard-sidebar-section-name input { width: 100%; padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 8px; user-select: text; }
+.yard-sidebar-delete-dialog footer button:last-child { background: var(--color-text-danger, #c9363a); color: white; }
+.yard-sidebar-undo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px; padding: 10px 12px; border: 1px solid var(--color-border-overlay); border-radius: 12px; background: var(--color-surface-elevated-secondary); box-shadow: var(--shadow-dropdown-overlay); font-size: 13px; }
+.yard-sidebar-undo > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yard-sidebar-undo button { padding: 3px 6px; border-radius: 6px; font-weight: 550; }
+.yard-sidebar-undo button:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-thread-group[draggable="true"], .yard-sidebar-project-container[draggable="true"] { cursor: default; }
+@keyframes yard-sidebar-title-scroll { 0%, 18% { transform: translateX(0); } 72%, 100% { transform: translateX(var(--yard-title-overflow)); } }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .yard-source-thread-group:hover .yard-sidebar-thread-title[data-overflow="true"] { text-overflow: clip; }
+  .yard-source-thread-group:hover .yard-sidebar-thread-title[data-overflow="true"] > span { animation: yard-sidebar-title-scroll 7s linear infinite alternate; }
+}
+@media (hover: none) { .yard-source-thread .yard-sidebar-status-rail { visibility: visible; } }
+[data-reduced-motion="true"] .yard-sidebar-thread-title > span { animation: none !important; }

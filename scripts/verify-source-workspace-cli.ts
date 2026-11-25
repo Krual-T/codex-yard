@@ -11,6 +11,7 @@ import { createNativeWorkbench } from '../src/native/server.ts';
 import type { Page, RpcMessage, ThreadSummary, TurnSummary } from '../lib/codex-protocol.ts';
 import { record } from '../src/native/protocol.ts';
 import { deepseekModels } from '../src/native/deepseek-models.ts';
+import { savedSidechatInstructions } from '../src/native/browser-sidechat-threads.ts';
 import type { SidebarProject } from '../src/native/backend-sidebar-state.ts';
 import { composerInput } from '../src/workspace/composer-input.ts';
 import { createCliResponsesFixture } from './cli-responses-fixture.ts';
@@ -801,8 +802,8 @@ for await (const line of createInterface({input: process.stdin})) {
             await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click();
             await newTab.getByRole('button', { name: 'Files', exact: true }).click();
             const filesPanel = page.getByRole('complementary', { name: 'Files', exact: true });
-            await filesPanel.getByRole('button', { name: fileFolder, exact: true }).click();
-            await filesPanel.getByRole('button', { name: sourceFileName, exact: true }).click();
+            await filesPanel.getByRole('treeitem', { name: fileFolder, exact: true }).click();
+            await filesPanel.getByRole('treeitem', { name: sourceFileName, exact: true }).click();
             await filesPanel.getByText(sourceFileBody.trim(), { exact: true }).waitFor();
             const [downloaded] = await Promise.all([
               page.waitForEvent('download'),
@@ -810,9 +811,7 @@ for await (const line of createInterface({input: process.stdin})) {
             ]);
             assert.equal(downloaded.suggestedFilename(), sourceFileName);
             assert.equal(await readFile(await downloaded.path(), 'utf8'), sourceFileBody);
-            await filesPanel.getByRole('button', { name: 'Back to files', exact: true }).click();
-            await filesPanel.getByRole('button', { name: 'Parent folder', exact: true }).click();
-            await filesPanel.getByRole('button', { name: fileFolder, exact: true }).waitFor();
+            await filesPanel.getByRole('treeitem', { name: fileFolder, exact: true }).waitFor();
             assert.ok(directoryCalls.every(call => call.workspaceRoot === workspace));
             assert.ok(directoryCalls.some(call => call.directoryPath === fileFolder));
             await filesPanel.locator('.yard-source-labeled-tab[data-active="true"] > [data-app-shell-tab-close-button]').click();
@@ -843,7 +842,8 @@ for await (const line of createInterface({input: process.stdin})) {
             assert.equal(children[0]!.attachedToThreadId, thread.id);
             assert.ok(!children[0]!.ephemeral);
             assert.equal(submitted.at(-1)?.threadId, childId);
-            assert.deepEqual(forks, [{ threadId: thread.id, attachToSource: true, ephemeral: false, excludeTurns: true }]);
+            assert.deepEqual(forks, [{ threadId: thread.id, attachToSource: true, ephemeral: false, excludeTurns: true,
+              developerInstructions: savedSidechatInstructions }]);
             assert.equal(await page.locator('[data-app-action-sidebar-thread-id="local:' + childId + '"]').count(), 0);
             await childEditor.fill('Keep the side chat draft.');
             await child.locator('.yard-source-labeled-tab[data-active="true"] > [data-app-shell-tab-close-button]').click();
@@ -911,7 +911,7 @@ for await (const line of createInterface({input: process.stdin})) {
             assert.equal(await preview.locator('iframe').getAttribute('sandbox'), 'allow-scripts');
             await page.screenshot({ path: join(output, 'mobile-output-preview.png') });
             const download = page.waitForEvent('download');
-            await preview.getByRole('link', { name: 'Download output', exact: true }).click();
+            await preview.getByRole('link', { name: 'Download file', exact: true }).click();
             const saved = await download;
             assert.equal(saved.suggestedFilename(), outputName);
             assert.equal(await readFile(await saved.path(), 'utf8'), outputBody);

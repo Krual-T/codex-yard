@@ -1,0 +1,64 @@
+.yard-source-plan-card { min-width: 0; border: 1px solid var(--color-border); border-radius: 18px; padding: 16px 20px; }
+.yard-source-plan-card > header, .yard-source-plan-card > header > span { display: flex; align-items: center; gap: 8px; }
+.yard-source-plan-card > header { justify-content: space-between; margin-block-end: 12px; color: var(--color-text-secondary); font-size: 13px; }
+.yard-source-plan-actions { display: flex; align-items: center; gap: 4px; }
+.yard-source-plan-dialog { width: min(900px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); margin: auto; padding: 24px; border: 1px solid var(--color-border); border-radius: 20px; box-sizing: border-box; overflow: auto; color: var(--color-text-primary); background: var(--color-surface); }
+.yard-source-plan-dialog::backdrop { background: #0007; }
+.yard-source-plan-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 20px; }
+.yard-source-plan-dialog h2 { margin: 0; font-size: 16px; }
+.yard-source-plan-progress { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 6px; font-size: 13px; color: var(--color-text-secondary); }
+.yard-source-plan-progress > button { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 18px; background: var(--color-surface-elevated-secondary, var(--color-surface)); border: 1px solid var(--color-border); }
+.yard-source-plan-progress progress { width: 24px; height: 5px; accent-color: var(--color-text-primary); }
+.yard-source-plan-steps { position: absolute; z-index: 20; bottom: calc(100% + 6px); left: 50%; translate: -50% 0; width: min(380px, calc(100vw - 48px)); max-height: 280px; overflow: auto; padding: 14px; border: 1px solid var(--color-border); border-radius: 16px; box-shadow: var(--shadow-dropdown-overlay); background: var(--color-surface-elevated-secondary, var(--color-surface)); }
+.yard-source-plan-steps p { margin-block-end: 10px; overflow-wrap: anywhere; }
+.yard-source-plan-steps ol { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.yard-source-plan-steps li { display: flex; align-items: flex-start; gap: 8px; }
+.yard-source-plan-steps li > svg { flex: none; margin-block-start: 2px; }
+.yard-source-plan-steps li > span { min-width: 0; overflow-wrap: anywhere; }
+.yard-source-plan-steps li[data-status="pending"] { color: var(--color-text-tertiary); }
+.yard-source-plan-steps li[data-status="inProgress"] { color: var(--color-text-primary); }
+.yard-source-plan-implementation { width: min(100%, 736px); margin: 0 auto 8px; }
+.yard-source-plan-implementation[hidden] { display: none; }
+.yard-source-plan-implementation-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.yard-source-plan-implementation-heading h3 { margin: 0; }
+.yard-source-plan-implementation-heading > button { padding: 4px; border-radius: 8px; }
+.yard-source-plan-implement { padding: 9px 12px; border-radius: 12px; border: 1px solid var(--color-border); text-align: start; font-size: 14px; }
+.yard-source-plan-implement:not(:disabled):hover, .yard-source-plan-implementation-heading > button:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-plan-feedback { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.yard-source-plan-feedback textarea { flex: 1; min-width: 0; max-height: 120px; padding: 8px 0; resize: vertical; outline: none; }
+.yard-source-plan-feedback > button { flex: none; padding: 6px 10px; border-radius: 14px; background: var(--color-text-primary); color: var(--color-surface); }
+.yard-source-plan-implementation :disabled { opacity: .5; cursor: default; }
+.yard-source-state-notice, .yard-source-hook-feedback { border: 1px solid var(--color-border); border-radius: 14px; padding: 12px 14px; font-size: 13px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.yard-source-state-notice { display: flex; align-items: flex-start; gap: 8px; }
+.yard-source-state-notice > svg { flex: none; margin-block-start: 2px; }
+.yard-source-hook-feedback p { margin-block-start: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.yard-page-dialog:has(> .yard-source-hook-stats) { margin: auto; }
+.yard-source-hook-stats { display: flex; flex-direction: column; gap: 16px; min-width: 0; color: var(--color-text-secondary); font-size: 13px; }
+.yard-source-hook-stats dl { display: grid; grid-template-columns: auto auto; gap: 4px 12px; }
+.yard-source-hook-stats dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.yard-source-hook-stats h3 { margin: 0; font-size: inherit; font-weight: inherit; }
+.yard-source-hook-stats ul { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; max-height: 60svh; overflow: auto; overscroll-behavior: contain; }
+.yard-source-hook-stats summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
+.yard-source-hook-stats summary::-webkit-details-marker { display: none; }
+.yard-source-hook-stats summary > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.yard-source-hook-stats summary svg { flex: none; }
+.yard-source-hook-stats details[open] summary svg { rotate: 90deg; }
+.yard-source-hook-stats details > div, .yard-source-hook-stats p { margin-block-start: 8px; }
+.yard-source-hook-stats p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.yard-source-hook-stats [data-status="blocked"] summary > span:first-child,
+.yard-source-hook-stats [data-status="failed"] summary > span:first-child,
+.yard-source-hook-stats [data-kind="error"] p { color: var(--color-text-danger); }
+.yard-source-approval-review { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--color-border); border-radius: 14px; color: var(--color-text-secondary); font-size: 13px; }
+.yard-source-approval-review > div { display: flex; align-items: center; gap: 8px; }
+.yard-source-approval-review > div > svg { flex: none; }
+.yard-source-approval-review pre { max-height: 160px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.yard-source-state-spinner { animation: yard-source-state-spin 1s linear infinite; }
+@keyframes yard-source-state-spin { to { transform: rotate(360deg); } }
+@media (max-width: 430px) {
+  .yard-source-plan-card { padding: 12px; }
+  .yard-source-plan-dialog { padding: 16px; }
+  .yard-source-plan-feedback { flex-wrap: wrap; }
+  .yard-source-plan-feedback textarea { flex-basis: 100%; }
+  .yard-source-plan-feedback > button { margin-inline-start: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .yard-source-state-spinner { animation: none; } }

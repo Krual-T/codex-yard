@@ -14,7 +14,7 @@ const isIndex = (value: unknown): value is number => typeof value === 'number' &
 
 export function isActivity(item: ThreadItemSummary) {
   return item.type !== 'userMessage' &&
-    (item.type !== 'agentMessage' || item.phase === 'commentary' || item.phase === 'partial_answer');
+    (item.type !== 'agentMessage' || item.phase === 'commentary');
 }
 
 /** Apply public item events; raw reasoning and executable tool payloads are not replayed. */
@@ -23,6 +23,10 @@ export function applyTurnItemEvent(method: string, params: Record<string, unknow
     const item = record(params.item);
     if (typeof item.id !== 'string' || !item.id || typeof item.type !== 'string' || !item.type ||
         (previous && (previous.id !== item.id || previous.type !== item.type))) return;
+    if (item.type === 'contextCompaction') return { ...previous, ...item,
+      completed: method === 'item/completed', source: item.source ?? previous?.source ?? 'automatic',
+      startedAtMs: previous?.startedAtMs ?? params.startedAtMs,
+    } as ThreadItemSummary;
     if (!previous) return item as ThreadItemSummary;
     if (method === 'item/started') {
       // A live delta can arrive before the item bootstrap. Fill metadata from

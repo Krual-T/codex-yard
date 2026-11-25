@@ -366,6 +366,13 @@ Object.assign(window, {
     snapshot: () => sidebarSections.projectSections(),
     load: () => sidebarSections.load().then(() => sidebarSections.projectSections()),
     move: (id: string, destination: ProjectSectionDestination) => sidebarSections.moveProject(id, destination),
+    create: (name: string, hostId?: string) => sidebarSections.create(name, hostId),
+    rename: (id: string, name: string) => sidebarSections.rename(id, name),
+    remove: (id: string) => sidebarSections.remove(id),
+    collapse: (id: string, collapsed: boolean) => sidebarSections.collapse(id, collapsed),
+    reorder: (ids: string[]) => sidebarSections.reorder(ids),
+    moveThread: (id: string, hostId: string, destination: ProjectSectionDestination, beforeThreadId?: string) =>
+      sidebarSections.moveThread(id, hostId, destination, beforeThreadId),
   },
   workbenchBrowseProjectFolders: (hostId: string, directoryPath?: string) =>
     requestHost('remote-workspace-directory-entries', { hostId, directoryPath, directoriesOnly: true }),

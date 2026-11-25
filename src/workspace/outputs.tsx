@@ -1,16 +1,21 @@
-import { ChevronDown, ChevronRight, File, GalleryVerticalEnd, LayoutGrid, Table2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, GalleryVerticalEnd, LayoutGrid, Table2 } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
-import { outputFileUrl, outputTypes, type OutputFile, type OutputType } from './output-types.ts';
-import { loadMessageReader } from './load-message-reader.ts';
+import { outputTypes, type OutputFile, type OutputType } from './output-types.ts';
+import { useConversationAssets } from './use-conversation-assets.ts';
+import type { TurnStream } from './turn-stream.ts';
+import { FileTypeIcon } from './file-type-icon.tsx';
+import './conversation-assets.css';
 
-export function Outputs({ create, choose, cwd, turns, hostId }: {
+export function Outputs({ create, choose, cwd, turns, hostId, threadId, stream }: {
   create(type: OutputType): void;
   choose(file: OutputFile): void;
   cwd?: string;
   turns?: TurnSummary[];
   hostId: string;
+  threadId: string;
+  stream?: TurnStream;
 }) {
   const menuId = useId();
   const panelId = useId();
@@ -20,34 +25,13 @@ export function Outputs({ create, choose, cwd, turns, hostId }: {
   const [expanded, setExpanded] = useState(true);
   const [opening, setOpening] = useState<{ keyboard: boolean } | null>(null);
   const open = opening !== null;
-  const [files, setFiles] = useState<OutputFile[]>([]);
+  const [limit, setLimit] = useState(50);
+  const { files, loading, error, scannedTurns, totalTurns, retry } = useConversationAssets(turns, stream, { hostId, threadId, cwd });
   useLayoutEffect(() => {
     if (!opening || !menu.current) return;
     const focus = (opening.keyboard && menu.current.querySelector('button')) || menu.current;
     focus.focus();
   }, [opening]);
-
-  useEffect(() => {
-    if (!expanded || !cwd || !turns?.some(turn => turn.status === 'completed' &&
-        turn.items.some(item => item.type === 'agentMessage' && typeof item.text === 'string' && item.text.includes('[')))) {
-      setFiles(previous => previous.length ? [] : previous);
-      return;
-    }
-    const controller = new AbortController();
-    const signal = controller.signal;
-    void loadMessageReader().then(async ({ linkedWorkspaceOutputs }) => {
-      if (signal.aborted) return;
-      const candidates = linkedWorkspaceOutputs(turns, cwd);
-      const present = await Promise.all(candidates.map(async file => {
-        try {
-          const response = await fetch(outputFileUrl(file, 'content', hostId), { method: 'HEAD', signal });
-          return response.ok ? file : undefined;
-        } catch { return undefined; }
-      }));
-      if (!signal.aborted) setFiles(present.filter(file => file !== undefined));
-    }).catch(console.error);
-    return () => controller.abort();
-  }, [cwd, turns, expanded, hostId]);
 
   function position(event: MouseEvent<HTMLButtonElement>) {
     if (!anchor.current || !menu.current) return;
@@ -70,13 +54,18 @@ export function Outputs({ create, choose, cwd, turns, hostId }: {
     </header>
     <div id={panelId} hidden={!expanded}>
       {files.length ? <ul className="yard-source-output-files">
-        {files.map(file => <li key={file.path}>
+        {files.slice(0, limit).map(file => <li key={file.path}>
           <button type="button" className="hover:bg-primary-ghost-hover" onClick={() => choose(file)} title={file.name}>
-            <File size={14} aria-hidden="true" /><span dir="auto">{file.name}</span>
+            <FileTypeIcon name={file.name} size={14} /><span dir="auto">{file.name}</span>
           </button>
         </li>)}
-      </ul> : <button type="button" className="yard-source-output-empty" aria-haspopup="menu" aria-expanded={open}
+      </ul> : !loading && !error && <button type="button" className="yard-source-output-empty" aria-haspopup="menu" aria-expanded={open}
         popoverTarget={menuId} onClick={position}>Create a file or site</button>}
+      {files.length > limit && <button type="button" className="yard-source-assets-more" onClick={() => setLimit(value => value + 50)}>
+        Show more ({files.length - limit})</button>}
+      {loading && <p className="yard-source-assets-status" role="status">Loading outputs…{totalTurns > 0 && ` ${scannedTurns}/${totalTurns}`}</p>}
+      {error && <p className="yard-source-assets-status" role="alert" title={error}>Couldn’t load all outputs.
+        {' '}<button type="button" onClick={retry} disabled={loading}>Try again</button></p>}
     </div>
     <div popover="auto" role="menu" aria-label="Create a file or site" aria-orientation="vertical" id={menuId} ref={menu} tabIndex={-1}
       className="yard-source-output-menu no-drag rounded-2xl bg-surface-elevated-secondary/90 text-default backdrop-blur-sm"

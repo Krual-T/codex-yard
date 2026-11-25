@@ -4,13 +4,15 @@ import type { IabPanelRequest, IabPanelState } from '../browser-reuse/iab-protoc
 import type { SidebarProjectDetails, StartupHost, StartupSidebar } from '../native/startup-sidebar.ts';
 import type { ProjectAppearance } from '../native/project-appearance.ts';
 import type { SidebarProject } from '../native/backend-sidebar-state.ts';
-import type { ProjectSection, ProjectSectionDestination } from '../native/browser-sidebar-sections.ts';
-import type { BrowserSidechatThreads } from '../native/browser-sidechat-threads.ts';
+import type { SidebarSectionsBridge } from '../native/browser-sidebar-sections.ts';
+import { savedSidechatInstructions, type BrowserSidechatThreads } from '../native/browser-sidechat-threads.ts';
 import type { ModelSummary, Page, RpcId, SessionConfig, ThreadItemSummary, ThreadResponse, ThreadSettingsResponse, ThreadSummary, TurnSummary } from '../../lib/codex-protocol.ts';
 import type { publicPermissions } from '../../lib/permissions.ts';
 import type { ProviderSnapshot } from '../native/model-selection.ts';
 import { composerInput, type PromptAttachment } from './composer-input.ts';
 import { validPluginId, type PluginMention } from './output-types.ts';
+import { ThreadSubscriptions } from './thread-subscriptions.ts';
+import { conversationScope, pendingMessages } from './pending-messages.ts';
 
 type Bridge = { sendMessageFromView(message: HostMessage): Promise<void>; getPathForFile(file: File): string | null };
 export type FollowUpMode = 'queue' | 'steer';
@@ -31,7 +33,7 @@ type WorkspaceWindow = Window & {
   workbenchSelectLocalProject(projectId?: string): Promise<{ success: boolean }>;
   workbenchSidebarProject(hostId: string, projectId: string, fields: Record<string, unknown>): Promise<unknown>;
   workbenchFollowUpMode(value?: FollowUpMode): Promise<{ value?: unknown }>;
-  workbenchProjectSections: { snapshot(): ProjectSection[]; load(): Promise<ProjectSection[]>; move(id: string, destination: ProjectSectionDestination): Promise<ProjectSection[]> };
+  workbenchProjectSections: SidebarSectionsBridge;
   workbenchBrowseProjectFolders(hostId: string, directoryPath?: string): Promise<{
     directoryPath: string; parentPath: string | null; entries: WorkspaceEntry[];
   }>;
@@ -42,6 +44,37 @@ type WorkspaceWindow = Window & {
   workbenchModelProviders(params: unknown): Promise<ProviderSnapshot>;
 };
 const host = window as unknown as WorkspaceWindow;
+const subscriptions = new Map<string, ThreadSubscriptions>();
+function threadSubscriptions(hostId: string) {
+  let value = subscriptions.get(hostId);
+  if (!value) {
+    value = new ThreadSubscriptions({
+      read: threadId => requestWorkspaceRpc(sendHostMessage, 'thread/read', { threadId, includeTurns: false }, { hostId }),
+      unsubscribe: threadId => requestWorkspaceRpc(sendHostMessage, 'thread/unsubscribe', { threadId }, { hostId }),
+      hasUnsentInput: threadId => {
+        const scope = conversationScope(threadId, hostId), atoms = browserAtoms();
+        const drafts = record(atoms['composer-prompt-drafts-v1']), files = record(atoms['yard-recovered-composer-files-v1'])[scope];
+        return !!String(drafts[scope] ?? '').trim() || !!drafts['unknown-delivery:' + scope] ||
+          Array.isArray(files) && files.length > 0 || pendingMessages.read(scope).length > 0;
+      },
+      onError: error => console.warn('Inactive conversation cleanup will retry.', error),
+    });
+    subscriptions.set(hostId, value);
+  }
+  return value;
+}
+export const retainThreadSubscription = (threadId: string, hostId: string) => threadSubscriptions(hostId).retain(threadId);
+window.addEventListener('message', event => {
+  if (event.source !== window || event.origin !== location.origin) return;
+  const message = record(event.data), hostId = typeof message.hostId === 'string' ? message.hostId : 'local';
+  const value = subscriptions.get(hostId);
+  if (message.type === 'codex-app-server-connection-changed' && message.state === 'disconnected') value?.reset();
+  if (message.type === 'mcp-notification') value?.observe(message);
+  if (message.type === 'mcp-request') value?.observe(record(message.request));
+  if (message.type === 'persisted-atom-updated' && ['composer-prompt-drafts-v1', 'yard-recovered-composer-files-v1'].includes(String(message.key))) {
+    for (const cache of subscriptions.values()) cache.refresh();
+  }
+});
 
 export function sidebar(hostId = 'local', searchTerm?: string) {
   return host.workbenchStartupSidebar.load(hostId, searchTerm);
@@ -67,7 +100,7 @@ export const projectSections = host.workbenchProjectSections;
 export const sendHostMessage = (message: HostMessage) => host.electronBridge.sendMessageFromView(message);
 export const requestIabBrowser = (params: IabPanelRequest) => requestWorkspaceFetch<IabPanelState>(sendHostMessage, 'iab-browser', { ...params });
 
-export type WorkspaceEntry = { name: string; path: string; type: 'directory' | 'file' };
+export type WorkspaceEntry = { name: string; path: string; type: 'directory' | 'file'; isSymlink?: boolean };
 export const readWorkspaceDirectory = (root: string, directory: string, hostId: string) => host.workbenchReadWorkspaceDirectory(root, directory, hostId);
 
 export function searchWorkspaceFiles(root: string, query: string, cancellationToken: string, hostId: string) {
@@ -102,7 +135,13 @@ export async function listSubagents(parentId: string, hostId: string) {
 export { WorkspaceRequestError };
 
 export function request<T>(method: string, params: Record<string, unknown>, options?: { type?: string; hostId?: string }) {
-  return requestWorkspaceRpc<T>(sendHostMessage, method, params, options);
+  const pending = threadSubscriptions(options?.hostId ?? 'local').request(method, params,
+    () => requestWorkspaceRpc<T>(sendHostMessage, method, params, options));
+  if (method !== 'fs/writeFile') return pending;
+  return pending.then(value => {
+    if (typeof params.path === 'string') window.dispatchEvent(new CustomEvent('yard-workspace-file-saved', { detail: { path: params.path, hostId: options?.hostId ?? 'local' } }));
+    return value;
+  });
 }
 
 export type McpAppScope = { hostId: string; threadId: string; server: string };
@@ -295,14 +334,27 @@ export async function stageComposerFile(file: File, hostId = 'local'): Promise<P
   return { name: file.name, path, image: /^image\/(?:png|jpeg|gif|webp)$/i.test(file.type) };
 }
 
-export type SubmissionOptions = { turnTrigger?: 'image_edit' | 'send_user_message_async_question' };
+export type SubmissionOptions = { turnTrigger?: 'image_edit' | 'send_user_message_async_question' | 'plan_implementation' | 'plan_feedback';
+  collaborationMode?: 'default' | 'plan' };
+
+function collaborationMode(mode: 'default' | 'plan', settings: ThreadSettingsResponse) {
+  if (!settings.model?.trim()) throw new Error('Wait for the conversation model settings to load.');
+  return { mode, settings: { model: settings.model, reasoning_effort: settings.reasoningEffort ?? settings.effort ?? null,
+    developer_instructions: null } };
+}
+
+export async function setConversationMode(threadId: string, mode: 'default' | 'plan', hostId = 'local') {
+  const current = await resumeThread(threadId, hostId);
+  return request('thread/settings/update', { threadId, collaborationMode: collaborationMode(mode, current) }, { hostId });
+}
 
 function startTurn(threadId: string, text: string, attachments: readonly PromptAttachment[], hostId = 'local', clientUserMessageId = crypto.randomUUID() as string,
-  options?: SubmissionOptions) {
+  options?: SubmissionOptions, settings?: ThreadSettingsResponse) {
   return request<{ turn: TurnSummary }>('turn/start', {
     threadId, clientUserMessageId,
     input: composerInput(text, attachments),
     ...(options?.turnTrigger ? { turnTrigger: options.turnTrigger } : {}),
+    ...(options?.collaborationMode && settings ? { collaborationMode: collaborationMode(options.collaborationMode, settings) } : {}),
   }, { hostId });
 }
 
@@ -353,7 +405,7 @@ export async function sendExistingThread(threadId: string, text: string, stillSe
   if (resumed.thread.id !== threadId || !stillSelected()) throw new Error('The conversation changed before the message was sent.');
   // Send on the resumed native session, leaving its permissions and model
   // configuration in the daemon. Do not retry a turn whose outcome is unknown.
-  return startTurn(threadId, text, attachments, hostId, clientUserMessageId, options);
+  return startTurn(threadId, text, attachments, hostId, clientUserMessageId, options, resumed);
 }
 
 export function resumeThread(threadId: string, hostId = 'local') {
@@ -376,6 +428,7 @@ export async function forkSidechat(threadId: string, stillSelected: () => boolea
   if (!sidechats.supportsHost(hostId)) throw new Error('Side chats require Codex CLI 0.169.1 or later.');
   const { thread } = await request<ThreadResponse>('thread/fork', {
     threadId, attachToSource: true, ephemeral: false, excludeTurns: true,
+    developerInstructions: savedSidechatInstructions,
   }, { hostId });
   if (thread.attachedToThreadId !== threadId || thread.ephemeral) throw new Error('The host did not save this side chat.');
   return thread;
@@ -513,7 +566,8 @@ export function onSidebarChanged(update: (change: SidebarChange) => void) {
 }
 
 export async function sendNewThread(projectId: string | undefined, text: string, stillComposing: () => boolean,
-  observe: (id: string) => void, permissionChoice?: string, attachments: readonly PromptAttachment[] = [], clientUserMessageId?: string) {
+  observe: (id: string) => void, permissionChoice?: string, attachments: readonly PromptAttachment[] = [], clientUserMessageId?: string,
+  options?: SubmissionOptions) {
   const check = () => {
     if (!stillComposing()) throw new Error('The workspace changed before the message was sent.');
   };
@@ -523,11 +577,12 @@ export async function sendNewThread(projectId: string | undefined, text: string,
   check();
   // Reuse the native hidden-start flow. A change of destination during start
   // leaves the thread private, to be cleaned up by the same host expiry.
-  const { thread } = await request<ThreadResponse>('thread/start', { cwd, historyMode: 'paginated',
+  const started = await request<ThreadResponse & ThreadSettingsResponse>('thread/start', { cwd, historyMode: 'paginated',
     ...(projectId ? { projectId } : {}), ...(permissionChoice ? { yardPermissionChoice: permissionChoice } : {}) }, { type: 'thread-prewarm-start' });
+  const { thread } = started;
   check();
   observe(thread.id);
-  const { turn } = await startTurn(thread.id, text, attachments, 'local', clientUserMessageId);
+  const { turn } = await startTurn(thread.id, text, attachments, 'local', clientUserMessageId, options, started);
   return { thread, turn };
 }
 

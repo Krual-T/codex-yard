@@ -1,0 +1,6 @@
+.yard-source-assets-status { margin: 6px 12px; color: var(--color-text-tertiary); font-size: 12px; overflow-wrap: anywhere; }
+.yard-source-assets-status button, .yard-source-assets-more { color: var(--color-text-secondary); font-size: 12px; }
+.yard-source-assets-status button { text-decoration: underline; }
+.yard-source-assets-status button:disabled { opacity: .5; }
+.yard-source-assets-more { margin: 3px 12px; padding-block: 4px; }
+.yard-source-assets-more:hover { text-decoration: underline; }

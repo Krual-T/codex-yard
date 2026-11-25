@@ -19,6 +19,8 @@ This is an experimental, independent project with a TypeScript host and React ex
 - Use project navigation, workspace tabs, conversation history, queued messages, and file and image attachments. New local and SSH side chats are saved in their parent conversation’s Summary on CLI 0.169.1 or later; closing their panel preserves their history and running work. See [side chats](docs/sidechat-threads.md).
 - Open local and SSH chats at the latest content with two turn summaries. A running turn also reads its recent activity to recover completed progress messages; its Work control can load the remaining activity. Scroll up for older messages. Persisted messages can appear while runtime restoration, model discovery and MCP status are still pending.
 - See retry or connection status during an active turn. After two minutes without observed progress, stop the task or copy a continuation draft with recent results and file paths for a new chat on the same host.
+- The React workspace keeps up to ten ordinary idle conversation subscriptions per page and host, and releases them after three hours idle. Visible conversations, active tasks, unsent input, pending writes and unanswered requests remain subscribed. Reopening restores the conversation; the daemon decides when unused runtime resources can unload.
+- View finished Hook invocations in More actions → Hook stats after the turn ends, including turns without a reply. Prompt-blocking reasons and Stop feedback remain visible in the conversation.
 - Browse files and use terminals through Codex's existing host interfaces.
 - Open web pages directly in the side panel using the visiting device’s browser.
 - Display interactive HTML visualizations and the app's Mini interface.
@@ -108,15 +110,67 @@ Paste copied files into the composer or drop them onto it. Yard uploads the brow
 
 File paste requires the browser to expose file contents in its clipboard event. If it supplies only text or a path, select the file through the attachment menu.
 
+In the React composer, pasting at least 5,000 characters creates a `Pasted text.txt`
+attachment with an excerpt and character count. It uses the same local upload or
+SSH transfer as selected files. Completed pasted attachments survive draft reloads;
+failed uploads retain the original bytes for retry or removal. Up to 25,000
+characters can be moved back into the editor, including after reopening a draft.
+Pasted files are sent under `Files pasted by the user`; a paste-only submission
+states that the file contains the user's request. The full text remains in the
+file on the execution host. Reference documents keep their existing heading.
+
+## Composer commands
+
+Type `/` in the React composer to search commands, enabled skills and installed
+plugins for the selected host and project. Use Up/Down and
+Enter/Tab to choose, or Escape to dismiss. Model and Permissions open the existing
+pickers; Plan and Chat change collaboration mode. Plan also applies to the first
+message of a new chat. Compact frees context in an idle, existing conversation.
+Status shows usage, MCP opens server settings, Goal opens the existing goal
+editor, and Init prepares an editable AGENTS.md request.
+
+The **+** menu uses the original Add section for files, folder uploads and the
+available goal action, followed by installed plugins. Commands use the original
+single-row icon, title and description layout. Both menus share the pinned
+renderer's spacing, colors and selection styles. Existing attachment limits and
+local/SSH transfers apply to uploads from the visiting device.
+Selecting a skill inserts a mention and sends Codex's native skill input, which
+survives drafts and queued messages. Skill and plugin discovery starts when the
+menu opens, and each list appears as soon as it is available.
+
 ## File previews
 
-Both workspaces preview `.docx`, `.xlsx`, `.pptx` and PDF using checked-in rendering engines. The React workspace opens Office files read-only, isolates Word content in a frame with scripts disabled, and provides PDF page navigation, selectable text and zoom. Markdown (`.md` and `.markdown`) and HTML provide Preview / Source controls in the React workspace; CSV opens as source text. HTML opens in a sandboxed page; scripts can run inside that page while access to Yard's document, storage and host APIs stays isolated. HTML previews support self-contained UTF-8 files up to 64 MiB and the same public resource origins as visualizations. Relative sibling assets are not served by this endpoint.
+Files and opened file links share the pinned App's file-tree model. The resizable tree stays on the right while the selected document renders on the left. Folders expand in place, with native icons, keyboard navigation and virtual scrolling. Windows below 768px show documents at full width and expose the tree through the file toolbar. Desktop panes retain both columns when resized below 520px. The toolbar spans both columns, with a clickable file path and the pinned blue file-tree toggle; opening a file updates the tab title. Markdown and HTML start rendered; a single toolbar action switches to source, while links with line numbers initially reveal the source location.
+
+Both workspaces preview `.docx`, `.xlsx`, `.pptx` and PDF using checked-in rendering engines. The React workspace isolates Word content in a frame with scripts disabled, and provides PDF page navigation, selectable text and zoom. CSV, TSV and XLSM use the workbook renderer; saved notebook cells and outputs have a read-only preview. Markdown (`.md` and `.markdown`) and HTML provide Preview / Source controls. Code and text, including TeX source, support highlighting, find and line navigation. HTML opens in a sandboxed page; scripts can run inside that page while access to Yard's document, storage and host APIs stays isolated. HTML previews support self-contained UTF-8 files up to 64 MiB and the same public resource origins as visualizations. Relative sibling assets are not served by this endpoint.
+
+XLSX and PPTX files up to 10 MiB offer explicit editing and Save on their selected local or SSH host. Save checks the content version opened by the editor; a conflict preserves edits and offers an edited download or reload. Editing sessions expire after 30 minutes or a service restart. Workbooks and presentations can export PDF, including current unsaved edits. XLSM stays read-only with an explicit XLSX export. Word text selections, page references and comments can populate an editable chat draft; Word content editing and DOCX export are unavailable. TeX has a searchable source preview and an explicit notice that PDF compilation requires a host compiler service, which Yard does not yet provide. File tiles use type icons, and the composer renders Office/PDF thumbnails with a fallback icon when a preview fails.
+
+Outputs and Sources collect the conversation's history independently of the visible message window. Outputs retain successful entries during temporary failures, offer retry and paginate long lists. Opening an empty side chat creates a local draft; its first send creates the saved child conversation. Full-width content and side chats include a main-chat tab, retain the original draft and restore the appropriate composer when switching.
+
+Streamed assistant blocks retain their IDs and order when sparse history summaries arrive. Turn completion updates status and timing without replaying its item snapshot. Only `commentary` is grouped as Work; partial answers remain independent replies. On cold history, expanding Work restores earlier final replies omitted from the summary and keeps them visible when folded again. A full saved turn or an explicit conversation revert can replace transient contents.
 
 React conversations and Markdown files share the same renderer, including tables, task lists, syntax highlighting, Mermaid and inline/block math. Tables update as headers and rows arrive during streaming, including tables without outer pipes. Mermaid draws when its code fence closes and follows appearance changes. HTML/SVG code blocks offer a sandboxed preview. Switching file or code preview modes preserves the mounted page's interaction state.
 
-Superscripts support `<sup>2</sup>` and `^2^` in conversations and Markdown files; inline and fenced code stay literal. Markdown files display leading YAML frontmatter in a separate Metadata section, including lists and nested values. Invalid metadata keeps its raw text visible, and Source mode preserves the entire original file.
+Superscripts support `<sup>2</sup>` and `^2^` in conversations and Markdown files; inline and fenced code stay literal. Markdown files keep leading YAML frontmatter in a Metadata disclosure, collapsed by default. Expand it to see lists, nested fields, Markdown formatting and links on the document's host. Invalid metadata retains its raw text, and Source mode preserves the entire original file.
+
+Embed an interactive HTML diagram in Markdown with image syntax: `![Diagram description](./diagram.html)`. Reference-style images also work. Yard resolves the file relative to the Markdown document on its local or SSH host, then uses the conversation visualization renderer, including its styles, controls, saved widget state and expand action. Switching to Source preserves the running diagram. Embedded HTML uses the visualization limit of 5 MB; follow-up messages and external links require confirmation. This syntax is a Yard extension; other Markdown viewers may show the description or an unavailable image.
+
+Files → 文档网络 opens a directory picker on first use. Choose the whole project or a folder, including its descendants. “记住这个项目的选择” saves the relative folder in Yard's existing settings, separately for each host and project root; reopening restores it. Uncheck it for a temporary scope that preserves the previous default. The scope button reopens the picker, where the saved choice can also be cleared. No configuration or copied documents are written into the project.
+
+The graph follows [Obsidian's graph interactions](https://obsidian.md/help/plugins/graph): wheel zoom, node dragging, local neighborhoods and a collapsible settings panel. Markdown parsing and D3's Barnes–Hut force simulation run in Web Workers. The simulation includes collision avoidance and stops after settling. Canvas draws the entire scanned range. Filtering, panning, zooming and resizing reuse the same world coordinates. Labels use measured screen-space text and avoid other labels and nodes; original files also remain accessible through a keyboard-operable list.
+
+Relationships include Markdown/reference links, `[[double links]]`, aliases and optional frontmatter sources. Folder links prefer an existing `index.md`, then fall back to `README.md`; ambiguous aliases remain unresolved. Body/source citations and directory navigation are classified separately, with navigation drawn more lightly. Missing, ambiguous, outside-scope, unscanned and unreadable targets have separate states. “文档洞察” shows folder/tag distribution, most-cited entry pages, links to review and recent file modifications. Every list opens an original document or filters the graph. Recent changes use the file's last-modified timestamp, which can also change on checkout, copying or synchronization; they do not indicate content freshness.
+
+Up to three index snapshots stay in browser-session memory, keyed by host and scope; reopening a scope reuses its snapshot. Markdown writes through Yard's workspace RPC invalidate matching scopes. Refresh reads external changes from the original local or SSH files. Scans skip hidden entries, symlinks and dependency/build folders, read files up to 256 KiB each and report incomplete scans at 2,000 documents, 500 directories or eight million source characters. Graphs and insights cover documents actually read. No project directory name or frontmatter schema is required.
 
 Markdown file previews load image references through Yard's file transport on the document's local or registered SSH host. Absolute paths, paths relative to the Markdown file, `file://` URLs, URL-encoded names and reference-style images are supported.
+
+Click images in conversations or Markdown previews to open a zoomable viewer. Explicit file links also open temporary outputs outside the project directory on the selected host. Automatic output discovery collects files inside the conversation's project directory.
+
+Native Codex file citations open the same local or SSH preview, retain code lines and document/slide/sheet locations, and show output cards with preview/download actions. Completed output citations inside the project also appear in Outputs. Legacy code citations and explicit source-file links open their selected lines.
+
+The React conversation renderer handles the pinned Codex registry's 19 directive names: file citations, inline visualizations, artifact templates, suggested tasks, page previews, collapsible details and 13 hidden metadata directives. Template and task actions fill editable drafts. App/plugin mentions show selected-host details; skill, conversation, page, browser-tab and MCP-resource mentions retain their destinations. Cloud Pages use the pinned renderer's Open page fallback; Sites references retain their native mention presentation. Rendering metadata never executes Git or conversation-management actions.
 
 Self-contained `http://localhost:<port>/*.html` links from local conversations also open through Yard, so a visiting computer or tablet reads the page on the Yard machine. These pages use the same 64 MiB ceiling and sandbox as HTML file previews. Yard does not forward browser credentials or follow redirects. Other local services use automatic Tailscale previews when configured, or manual Port forwarding. Inline conversation visualizations retain their separate 5 MB limit. The React workspace renders `visualize` references with the original HTML kit, saves interaction state across reloads, follows appearance changes and preserves the page when expanded. Follow-up prompts and external links require confirmation.
 

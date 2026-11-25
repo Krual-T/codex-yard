@@ -5,7 +5,7 @@ import { questionReplies } from '../native/async-questions.ts';
 
 export type MessageLocation = { turnId: string; pageCursor: string | null; offset: number };
 export type MessageMarker = {
-  id: string; turnId: string; itemId?: string; prompt: string; response: string; attachments: string[];
+  id: string; turnId: string; itemId?: string; kind?: 'plan'; prompt: string; response: string; attachments: string[];
 };
 export type NavigationWindow = { turns: TurnSummary[]; before: boolean; after: boolean };
 type TurnPage = Page<TurnSummary> & { backwardsCursor?: string | null };
@@ -30,6 +30,7 @@ const clip = (text: string) => {
 
 export function turnMessageMarkers(turn: TurnSummary): MessageMarker[] {
   const result: MessageMarker[] = [];
+  let prompt: MessageMarker | undefined;
   for (const item of turn.items) {
     if (item.type === 'userMessage') {
       const attachments: string[] = [], text: string[] = [];
@@ -44,10 +45,15 @@ export function turnMessageMarkers(turn: TurnSummary): MessageMarker[] {
           attachments.push(typeof part.path === 'string' ? part.path.split(/[\\/]/).at(-1) || 'Image' : 'Image');
         }
       }
-      result.push({ id: messageNavigationId(turn.id, result.length ? item.id : undefined), turnId: turn.id,
-        itemId: item.id, prompt: clip(text.join('\n')), response: '', attachments: [...new Set(attachments)] });
-    } else if (item.type === 'agentMessage' && typeof item.text === 'string' && result.length) {
-      result[result.length - 1]!.response = clip(item.text);
+      prompt = { id: messageNavigationId(turn.id, prompt ? item.id : undefined), turnId: turn.id,
+        itemId: item.id, prompt: clip(text.join('\n')), response: '', attachments: [...new Set(attachments)] };
+      result.push(prompt);
+    } else if (item.type === 'plan' && typeof item.text === 'string' && item.text.trim()) {
+      const title = item.text.trim().split('\n')[0]!.replace(/^#{1,6}\s+/, '').trim();
+      result.push({ id: messageNavigationId(turn.id, item.id), turnId: turn.id, itemId: item.id,
+        kind: 'plan', prompt: clip(title) || 'Plan', response: clip(item.text), attachments: [] });
+    } else if (item.type === 'agentMessage' && typeof item.text === 'string' && prompt) {
+      prompt.response = clip(item.text);
     }
   }
   return result;

@@ -1,6 +1,6 @@
 import { isMap, parseDocument, stringify } from 'yaml';
 
-type Frontmatter = { fields: { key: string; value: string }[]; raw: string; invalid: boolean };
+type Frontmatter = { fields: { key: string; value: unknown }[]; raw: string; invalid: boolean };
 
 /** Frontmatter belongs to files, not conversation Markdown or later thematic breaks. */
 export function splitMarkdownFrontmatter(text: string): { body: string; metadata?: Frontmatter } {
@@ -17,7 +17,7 @@ export function splitMarkdownFrontmatter(text: string): { body: string; metadata
     const values = document.toJS({ mapAsMap: true, maxAliasCount: 50 }) as Map<unknown, unknown> | null;
     const fields = values ? [...values].map(([key, value]) => ({
       key: typeof key === 'string' ? key : stringify(key, { lineWidth: 0 }).trimEnd(),
-      value: typeof value === 'string' ? value : stringify(value, { lineWidth: 0 }).trimEnd(),
+      value,
     })) : [];
     return { body, metadata: { fields, raw, invalid: false } };
   } catch {

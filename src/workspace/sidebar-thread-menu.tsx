@@ -1,4 +1,4 @@
-import { Archive, ChevronRight, Copy, GitFork, MessageSquarePlus, Pencil, Pin, PinOff } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, Folder, GitFork, List, Mail, MailOpen, MessageSquarePlus, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ChatCopy } from './thread-copy.ts';
@@ -13,7 +13,7 @@ function moveMenuFocus(event: KeyboardEvent<HTMLDivElement>) {
   if (index >= 0) { event.preventDefault(); buttons[index]?.focus(); }
 }
 
-export type ThreadAction = 'rename' | 'pin' | 'archive';
+export type ThreadAction = 'rename' | 'pin' | 'archive' | 'read' | 'unread' | 'fork' | 'copy-link' | 'copy-markdown' | 'copy-directory' | 'delete' | 'new-section' | 'move-up' | 'move-down';
 
 export function ArchiveConfirmation({ title, cancel, accept }: { title: string; cancel(): void; accept(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -34,15 +34,21 @@ export function ArchiveConfirmation({ title, cancel, accept }: { title: string; 
   </dialog>;
 }
 
-export function SidebarThreadMenu({ x, y, trigger, pinned, choose, close }: {
+export function SidebarThreadMenu({ x, y, trigger, pinned, unread, running, hasDirectory, projects = [], sections = [], projectId, sectionId, moveProject, moveSection, choose, close }: {
   x: number;
   y: number;
   trigger: HTMLElement;
   pinned: boolean;
+  unread?: boolean; running?: boolean; hasDirectory?: boolean;
+  projects?: { id: string; label: string }[]; sections?: { id: string; name: string }[];
+  projectId?: string | null; sectionId?: string;
+  moveProject?(id: string | null): void;
+  moveSection?(id: string | null): void;
   choose(action: ThreadAction): void;
   close(): void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
+  const [subview, setSubview] = useState<'project' | 'section' | 'copy'>();
   useLayoutEffect(() => {
     const element = menu.current!;
     element.showPopover();
@@ -50,7 +56,7 @@ export function SidebarThreadMenu({ x, y, trigger, pinned, choose, close }: {
     element.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + 'px';
     element.style.top = Math.max(8, y + height + 8 <= innerHeight ? y : y - height) + 'px';
     element.querySelector('button')?.focus();
-  }, [x, y]);
+  }, [x, y, subview]);
   useEffect(() => {
     // The right-click contextmenu event can fire before pointerup in Chromium.
     const outside = (event: PointerEvent) => {
@@ -61,6 +67,9 @@ export function SidebarThreadMenu({ x, y, trigger, pinned, choose, close }: {
   }, [close, trigger]);
   return <div ref={menu} role="menu" aria-label="Chat actions" popover="manual" className="yard-source-thread-menu"
     onKeyDown={event => {
+      if (subview && (event.key === 'ArrowLeft' || event.key === 'Escape')) {
+        event.preventDefault(); event.stopPropagation(); setSubview(undefined); return;
+      }
       if (event.key === 'Tab' || event.key === 'Escape') {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
         trigger.focus({ preventScroll: true });
@@ -69,13 +78,60 @@ export function SidebarThreadMenu({ x, y, trigger, pinned, choose, close }: {
       }
       moveMenuFocus(event);
     }}>
+    {subview ? <>
+      <button type="button" role="menuitem" onClick={() => setSubview(undefined)}><ChevronLeft size={15} />{subview === 'project' ? 'Project' : subview === 'section' ? 'Section' : 'Copy'}</button>
+      <div role="separator" />
+      {subview === 'project' ? <>
+        {projects.map(project => <button type="button" role="menuitem" key={project.id} onClick={() => moveProject?.(project.id)}>
+          <Folder size={15} /><span>{project.label}</span>{projectId === project.id && <Check size={14} />}</button>)}
+        <button type="button" role="menuitem" onClick={() => moveProject?.(null)}>No project{projectId == null && <Check size={14} />}</button>
+      </> : subview === 'section' ? <>
+        {sections.map(section => <button type="button" role="menuitem" key={section.id} onClick={() => moveSection?.(section.id)}>
+          <List size={15} /><span>{section.name}</span>{sectionId === section.id && <Check size={14} />}</button>)}
+        {sectionId && <button type="button" role="menuitem" onClick={() => moveSection?.(null)}>Remove from section</button>}
+        <button type="button" role="menuitem" onClick={() => choose('new-section')}>New section…</button>
+      </> : <>
+        <button type="button" role="menuitem" onClick={() => choose('copy-link')}><Copy size={16} />Copy deeplink</button>
+        <button type="button" role="menuitem" onClick={() => choose('copy-markdown')}><Copy size={16} />Copy as Markdown</button>
+        <button type="button" role="menuitem" disabled={!hasDirectory} onClick={() => choose('copy-directory')}><Copy size={16} />Copy working directory</button>
+      </>}
+    </> : <>
     <button type="button" role="menuitem" onClick={() => choose('rename')}><Pencil size={16} />Rename</button>
     <button type="button" role="menuitem" onClick={() => choose('pin')}>
       {pinned ? <PinOff size={16} /> : <Pin size={16} />}{pinned ? 'Unpin' : 'Pin'}
     </button>
+    <button type="button" role="menuitem" onClick={() => choose(unread ? 'read' : 'unread')}>
+      {unread ? <MailOpen size={16} /> : <Mail size={16} />}{unread ? 'Mark as read' : 'Mark as unread'}
+    </button>
+    <div role="separator" />
+    <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setSubview('project')}><Folder size={16} />Project<ChevronRight size={14} className="yard-source-submenu-caret" /></button>
+    <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setSubview('section')}><List size={16} />Section<ChevronRight size={14} className="yard-source-submenu-caret" /></button>
+    <button type="button" role="menuitem" onClick={() => choose('move-up')}><ArrowUp size={16} />Move up</button>
+    <button type="button" role="menuitem" onClick={() => choose('move-down')}><ArrowDown size={16} />Move down</button>
+    <button type="button" role="menuitem" onClick={() => choose('fork')}><GitFork size={16} />Fork chat</button>
+    <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setSubview('copy')}><Copy size={16} />Copy<ChevronRight size={14} className="yard-source-submenu-caret" /></button>
     <div role="separator" />
     <button type="button" role="menuitem" onClick={() => choose('archive')}><Archive size={16} />Archive</button>
+    <button type="button" role="menuitem" disabled={running} title={running ? 'Stop this chat before permanently deleting it.' : undefined}
+      className="yard-sidebar-danger" onClick={() => choose('delete')}><Trash2 size={16} />Permanently delete</button>
+    </>}
   </div>;
+}
+
+export function DeleteChatConfirmation({ title, pending, error, cancel, accept }: {
+  title: string; pending: boolean; error?: string; cancel(): void; accept(): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useLayoutEffect(() => { const element = dialog.current!; element.showModal(); return () => element.close(); }, []);
+  return <dialog ref={dialog} className="yard-source-archive-dialog yard-sidebar-delete-dialog bg-surface-elevated-secondary text-default"
+    aria-labelledby={heading} onCancel={event => { event.preventDefault(); if (!pending) cancel(); }}>
+    <h2 id={heading}>Permanently delete chat?</h2>
+    <p>“{title}” and its conversation history will be permanently deleted. This cannot be undone.</p>
+    {error && <p role="alert">{error}</p>}
+    <footer><button type="button" autoFocus disabled={pending} onClick={cancel}>Cancel</button>
+      <button type="button" disabled={pending} onClick={accept}>{pending ? 'Deleting…' : 'Permanently delete'}</button></footer>
+  </dialog>;
 }
 
 export function HeaderChatActions({ pinned, pending, rename, pin, fork, archive, sidechat, copy, hasDirectory }: {

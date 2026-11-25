@@ -33,6 +33,23 @@ test('history and composer share one attachment through completion; refreshes jo
   assert.equal(calls, 3);
 });
 
+test('reentering a disconnected view creates a fresh attachment after its idle subscription may have expired', async context => {
+  const browser = new EventTarget();
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: browser });
+  context.after(() => { if (descriptor) Object.defineProperty(globalThis, 'window', descriptor); else Reflect.deleteProperty(globalThis, 'window'); });
+  const stream = new TurnStream('thread');
+  let calls = 0;
+  const load = async () => { calls++; return { thread: { id: 'thread' } } as ThreadResponse; };
+  stream.connect();
+  const previous = stream.resume(load); await previous;
+  stream.disconnect(); stream.connect();
+  const resumed = stream.resume(load); await resumed;
+  assert.notEqual(resumed, previous);
+  assert.equal(calls, 2);
+  stream.disconnect();
+});
+
 test('early command output and commentary survive a later item start, and persisted output replaces the live text', () => {
   let output = applyTurnItemEvent('item/commandExecution/outputDelta', { itemId: 'cmd', delta: 'first\n' });
   output = applyTurnItemEvent('item/started', { item: { id: 'cmd', type: 'commandExecution', command: 'fixture', aggregatedOutput: null } }, output);
@@ -129,28 +146,90 @@ test('the renderer keeps the retry notice without replacing a saved terminal err
     [{ ...saved, retryMessage: late.retryMessage }]);
 });
 
-test('interrupted summaries keep observed activity until full history replaces it', () => {
+test('interrupted summaries keep every observed reply until full history replaces it', () => {
   const prompt = { id: 'user', type: 'userMessage' };
   const liveProgress = { id: 'progress', type: 'agentMessage', phase: 'commentary', text: 'Checking…' };
-  const lateReply = { id: 'live-answer', type: 'agentMessage', phase: 'final_answer', text: 'Uncommitted reply' };
+  const lateReply = { id: 'live-answer', type: 'agentMessage', phase: 'final_answer', text: 'Earlier reply' };
   const savedReply = { id: 'saved-answer', type: 'agentMessage', phase: 'final_answer', text: 'Saved reply' };
   const live: WorkspaceTurn = { id: 'turn', status: 'interrupted', items: [prompt, liveProgress, lateReply] };
   const summary: TurnSummary = { id: live.id, status: 'interrupted', itemsView: 'summary', items: [prompt, savedReply] };
-  assert.deepEqual(mergeLiveTurns([summary], [live]), [{ ...summary, items: [prompt, liveProgress, savedReply] }]);
+  assert.deepEqual(mergeLiveTurns([summary], [live]), [{ ...summary, items: [prompt, liveProgress, lateReply, savedReply] }]);
   const full: TurnSummary = { ...summary, itemsView: 'full', items: [prompt, { ...liveProgress, text: 'Checked.' }, savedReply] };
   assert.deepEqual(mergeLiveTurns([full], [live]), [full]);
 });
 
-test('a completed summary only carries over activity for the inspected turn', () => {
+test('a completed summary retains assistant blocks while tool retention follows inspection', () => {
   const command = { id: 'cmd', type: 'commandExecution', aggregatedOutput: 'Observed command result' };
   const answer = { id: 'saved-answer', type: 'agentMessage', phase: 'final_answer', text: 'Saved reply' };
   const observed = [{ id: 'turn', status: 'completed', items: [command,
-    { ...answer, id: 'activity-answer', text: 'Stale reply' }] }] satisfies WorkspaceTurn[];
+    { ...answer, id: 'activity-answer', text: 'Earlier reply' }] }] satisfies WorkspaceTurn[];
   const saved: TurnSummary = { id: 'turn', status: 'completed', itemsView: 'summary', items: [answer] };
-  assert.deepEqual(mergeLiveTurns([saved], observed, 'another-turn'), [saved]);
-  assert.deepEqual(mergeLiveTurns([saved], observed, saved.id), [{ ...saved, items: [command, answer] }]);
+  const earlier = observed[0].items[1]!;
+  assert.deepEqual(mergeLiveTurns([saved], observed, 'another-turn'), [{ ...saved, items: [earlier, answer] }]);
+  assert.deepEqual(mergeLiveTurns([saved], observed, saved.id), [{ ...saved, items: [command, earlier, answer] }]);
   const full: TurnSummary = { ...saved, itemsView: 'full', items: [{ ...command, aggregatedOutput: 'Saved command result' }, answer] };
   assert.deepEqual(mergeLiveTurns([full], observed, saved.id), [full]);
+});
+
+test('multiple streamed reply blocks survive sparse refreshes, completion and Work hydration in their original order', async context => {
+  const browser = new EventTarget();
+  let frame: FrameRequestCallback | undefined;
+  Object.assign(browser, { requestAnimationFrame(callback: FrameRequestCallback) { frame = callback; return 1; },
+    cancelAnimationFrame() { frame = undefined; } });
+  const stream = new TurnStream('thread');
+  context.after(() => stream.disconnect());
+  for (const [key, value] of Object.entries({ window: browser, location: { origin: 'http://workspace.test' } })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    context.after(() => { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+  }
+  stream.connect();
+  const flush = () => { const callback = frame; frame = undefined; callback?.(0); };
+  function notify(method: string, params: Record<string, unknown>) {
+    const event = new MessageEvent('message', { origin: 'http://workspace.test', data: {
+      type: 'mcp-notification', hostId: 'local', method, params: { threadId: 'thread', turnId: 'turn', ...params },
+    } });
+    Object.defineProperty(event, 'source', { value: browser }); browser.dispatchEvent(event);
+  }
+  const prompt = { id: 'prompt', type: 'userMessage' };
+  const first = { id: 'first', type: 'agentMessage', phase: 'final_answer', text: 'First complete block' };
+  const progress = { id: 'progress', type: 'agentMessage', phase: 'commentary', text: 'Checking the second block' };
+  const second = { id: 'second', type: 'agentMessage', phase: 'final_answer', text: 'Second streaming block' };
+  const expected = [prompt.id, first.id, progress.id, second.id];
+  notify('turn/started', { turn: { id: 'turn', status: 'inProgress', items: [prompt] } });
+  notify('item/completed', { item: first });
+  notify('item/completed', { item: progress });
+  notify('item/started', { item: { ...second, text: '' } });
+  notify('item/agentMessage/delta', { itemId: second.id, delta: second.text });
+  flush();
+  const active: TurnSummary = { id: 'turn', status: 'inProgress', itemsView: 'summary', items: [prompt, { ...second, text: 'Second' }] };
+  stream.recover([active]); flush();
+  assert.deepEqual(mergeLiveTurns([active], stream.read())[0]?.items.map(item => item.id), expected,
+    'a sparse active refresh must not move earlier blocks after the current response');
+  notify('item/completed', { item: second });
+  notify('turn/completed', { turn: { ...active, status: 'completed', items: [{ ...second, text: '' }] } });
+  flush();
+  assert.equal(stream.read()[0]?.items.find(item => item.id === second.id)?.text, second.text,
+    'the completion snapshot cannot erase an item already received');
+  const terminal: TurnSummary = { ...active, status: 'completed', items: [prompt, second] };
+  stream.recover([terminal]); flush();
+  assert.deepEqual(mergeLiveTurns([terminal], stream.read())[0]?.items.map(item => item.id), expected);
+  const shortTerminal = { ...terminal, items: [prompt, { ...second, text: '' }] };
+  assert.equal(mergeLiveTurns([shortTerminal], stream.read())[0]?.items.find(item => item.id === second.id)?.text, second.text,
+    'a summary with the same item ID must not overwrite the completed text already rendered');
+  const extendedTerminal = { ...terminal, items: [prompt, { ...second, text: second.text + ' with a missed suffix' }] };
+  assert.equal(mergeLiveTurns([extendedTerminal], stream.read())[0]?.items.find(item => item.id === second.id)?.text,
+    second.text + ' with a missed suffix', 'a saved final reply can repair a missing suffix');
+  await stream.readActivity('turn', async () => [prompt, first, progress, second]); flush();
+  assert.deepEqual(mergeLiveTurns([terminal], stream.read())[0]?.items.map(item => item.id), expected,
+    'loading Work must not remove assistant blocks from the transcript');
+  stream.recover([active]); flush();
+  assert.equal(mergeLiveTurns([terminal], stream.read())[0]?.status, 'completed', 'a stale resume cannot reopen the turn');
+  const full = { ...terminal, itemsView: 'full', items: [prompt, first, progress, second] };
+  stream.persisted([full]); flush();
+  assert.deepEqual(mergeLiveTurns([full], stream.read()), [full]);
+  notify('thread/reverted', {}); flush();
+  assert.deepEqual(stream.read(), [], 'an explicit revert still clears cached messages');
 });
 
 test('the latest turn diff wins over item patches and reports files and line counts', () => {

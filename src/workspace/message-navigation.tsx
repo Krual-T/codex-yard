@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { Lightbulb } from 'lucide-react';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import { onConversationHistoryChanged, request } from './host.ts';
 import { messageNavigationHistory, NavigationTargetChanged, messageMarkers, type MessageMarker, type NavigationWindow } from './message-navigation-history.ts';
@@ -135,16 +136,18 @@ export function useMessageNavigation({ threadId, hostId, recent, scroller, conte
   }, [target, scroller, content, follow]);
 
   return { turns: rendered, past, busy, extend, latest,
-    rail: <MessageNavigationRail markers={markers} scroller={scroller} content={content} preview={preview} reveal={reveal} />,
+    rail: <MessageNavigationRail scope={JSON.stringify([hostId, threadId])} markers={markers}
+      scroller={scroller} content={content} preview={preview} reveal={reveal} />,
     status: (busy || error) ? <div className="yard-source-message-navigation-status" role={error ? 'alert' : 'status'}>
       {error ? <>Could not open this message. <button type="button" onClick={() => retry.current()}>Retry</button></> : 'Opening message…'}
     </div> : null };
 }
 
-function MessageNavigationRail({ markers, scroller, content, preview, reveal }: Elements & {
-  markers: MessageMarker[]; preview(marker: MessageMarker): Promise<void>; reveal(marker: MessageMarker, smooth?: boolean): Promise<void>;
+function MessageNavigationRail({ scope, markers, scroller, content, preview, reveal }: Elements & {
+  scope: string; markers: MessageMarker[]; preview(marker: MessageMarker): Promise<void>; reveal(marker: MessageMarker, smooth?: boolean): Promise<void>;
 }) {
   const [room, setRoom] = useState(false);
+  const [planHost, setPlanHost] = useState<HTMLElement | null>(null);
   const [active, setActive] = useState<string[]>([]);
   const [hover, setHover] = useState<string>();
   const [tooltip, setTooltip] = useState<string>();
@@ -158,11 +161,28 @@ function MessageNavigationRail({ markers, scroller, content, preview, reveal }: 
   const pressed = useRef<MessageMarker | undefined>(undefined);
   const keyboardTarget = useRef<string | undefined>(undefined);
   const latest = useRef({ markers, reveal }); latest.current = { markers, reveal };
-  const visible = room && markers.length >= 4;
+  const plans = markers.filter(marker => marker.kind === 'plan');
+  const railMarkers = planHost ? markers.filter(marker => marker.kind !== 'plan') : markers;
+  const visible = room && (railMarkers.length >= 4 || railMarkers.some(marker => marker.kind === 'plan'));
   const selected = markers.find(marker => marker.id === hover);
   const previewMarker = markers.find(marker => marker.id === tooltip);
   const targeted = hover ?? active[0];
-  const targetIndex = markers.findIndex(marker => marker.id === targeted);
+  const targetIndex = railMarkers.findIndex(marker => marker.id === targeted);
+
+  useLayoutEffect(() => {
+    const workspace = scroller.current?.closest('.yard-source-workspace') ?? document.body;
+    // Summary mounts independently of the transcript, including its narrow
+    // popover. Only the matching conversation can own this portal slot.
+    const locate = () => {
+      const slot = Array.from(workspace.querySelectorAll<HTMLElement>('[data-plan-navigation-scope]'))
+        .find(node => node.dataset.planNavigationScope === scope) ?? null;
+      setPlanHost(current => current === slot ? current : slot);
+    };
+    const observer = new MutationObserver(locate);
+    observer.observe(workspace, { childList: true, subtree: true });
+    locate();
+    return () => observer.disconnect();
+  }, [scope, scroller]);
 
   useEffect(() => {
     const node = scroller.current, body = content.current;
@@ -247,8 +267,8 @@ function MessageNavigationRail({ markers, scroller, content, preview, reveal }: 
   }, [active, scroller]);
 
   const parent = scroller.current?.parentElement;
-  if (!parent || !visible) return null;
-  return createPortal(<nav ref={rail} className="yard-source-message-navigation" aria-label="Message navigation"
+  if (!parent || !visible && !(planHost && plans.length)) return null;
+  return createPortal(<>{visible && <nav ref={rail} className="yard-source-message-navigation" aria-label="Message navigation"
     onPointerLeave={() => { if (!dragging.current) setHover(undefined); }}>
     <div ref={list} className="yard-source-message-navigation-list" onScroll={() => setTooltip(undefined)}
       onPointerDown={event => {
@@ -270,17 +290,19 @@ function MessageNavigationRail({ markers, scroller, content, preview, reveal }: 
         pressed.current = undefined;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       }} onPointerCancel={() => { dragging.current = false; suppressClick.current = true; setHover(undefined); }}>
-      {Array.from({ length: Math.ceil(markers.length / 64) }, (_, chunk) => <div className="yard-source-message-navigation-group" key={chunk}>
-        {markers.slice(chunk * 64, chunk * 64 + 64).map((marker, offset) => {
+      {Array.from({ length: Math.ceil(railMarkers.length / 64) }, (_, chunk) => <div className="yard-source-message-navigation-group" key={chunk}>
+        {railMarkers.slice(chunk * 64, chunk * 64 + 64).map((marker, offset) => {
           const index = chunk * 64 + offset, distance = Math.abs(index - targetIndex);
           const width = targetIndex < 0 || distance > 3 ? 6 : 6 + 20 * [1, .7, .4, .2][distance]!;
-          return <button type="button" key={marker.id} data-marker-id={marker.id} aria-label={`Go to message ${index + 1}`}
+          return <button type="button" key={marker.id} data-marker-id={marker.id}
+            aria-label={marker.kind === 'plan' ? `Go to plan: ${marker.prompt}` : `Go to message ${index + 1}`}
+            data-plan-marker={marker.kind === 'plan' || undefined}
             aria-current={active.includes(marker.id) ? 'location' : undefined} aria-describedby={tooltip === marker.id ? 'yard-message-preview-' + encodeURIComponent(marker.id) : undefined}
             data-targeted={marker.id === targeted || undefined} data-active={active.includes(marker.id) || undefined}
             onPointerEnter={() => setHover(marker.id)} onFocus={() => { setHover(marker.id); void preview(marker).catch(() => setPreviewError(marker.id)); }}
             onBlur={() => setHover(undefined)} onClick={event => {
               if (event.detail === 0) { keyboardTarget.current = marker.id; void reveal(marker); }
-            }}><span style={{ width }} /></button>;
+            }}>{marker.kind === 'plan' ? <span className="yard-source-plan-navigation-label">Plan</span> : <span style={{ width }} />}</button>;
         })}
       </div>)}
     </div>
@@ -292,5 +314,13 @@ function MessageNavigationRail({ markers, scroller, content, preview, reveal }: 
         {!!previewMarker.attachments.length && <small>{previewMarker.attachments.join(', ')}</small>}
       </>}
     </div>}
-  </nav>, parent);
+  </nav>}
+    {planHost && !!plans.length && createPortal(<nav className="yard-source-plan-navigation" aria-label="Plan navigation">
+      <h3>Plan</h3>
+      {plans.map(marker => <button type="button" key={marker.id} aria-label={`Go to plan: ${marker.prompt}`}
+        onClick={() => { keyboardTarget.current = marker.id; void reveal(marker); }}>
+        <Lightbulb size={16} aria-hidden="true" /><span dir="auto">{marker.prompt}</span>
+      </button>)}
+    </nav>, planHost)}
+  </>, parent);
 }

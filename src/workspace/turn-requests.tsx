@@ -9,9 +9,9 @@ import { ToolMenu } from './new-tab-tools.tsx';
 import { ElicitationCard, readElicitation, type Elicitation, type ElicitationReply } from './turn-elicitation.tsx';
 import { clearRequestActivity, readDisplayAnswers, recordRequestActivity, settleRequestActivity,
   type DisplayAnswers } from './turn-request-activity.ts';
+import { commandApprovalChoices, type ApprovalChoice, type BasicDecision, type CommandDecision } from './turn-approval-decisions.ts';
 
-const decisionLabels = { decline: 'Deny', cancel: 'Cancel', acceptForSession: 'Allow for this session', accept: 'Allow once' } as const;
-type Decision = keyof typeof decisionLabels;
+type Decision = BasicDecision;
 type RequestScope = {
   id: RpcId;
   hostId: string;
@@ -21,7 +21,7 @@ type RequestScope = {
   error?: string;
 };
 type Command = RequestScope & {
-  kind: 'command'; label: string; question: string; target: string; permissions?: string; decisions: readonly Decision[];
+  kind: 'command'; label: string; question: string; target: string; permissions?: string; decisions: readonly ApprovalChoice[];
 };
 type FileEdit = RequestScope & { kind: 'file'; itemId: string; grantRoot?: string };
 type Input = RequestScope & { kind: 'input'; questions: Question[]; blocking: boolean; submittedAnswers?: DisplayAnswers };
@@ -33,7 +33,6 @@ type Permission = RequestScope & {
 type PermissionReply = { permissions: GrantedProfile; scope: 'turn' | 'session'; strictAutoReview?: boolean };
 type ExternalInput = RequestScope & { kind: 'mcp'; elicitation: Elicitation; submittedAction?: ElicitationReply['action'] };
 type TurnRequest = Command | FileEdit | Permission | Input | ExternalInput;
-const decisionOrder = Object.keys(decisionLabels) as Decision[];
 let pending: readonly TurnRequest[] = [];
 const listeners = new Set<() => void>();
 function publish(next: readonly TurnRequest[]) {
@@ -163,8 +162,7 @@ window.addEventListener('message', event => {
   const { host, protocol } = record(params.networkApprovalContext);
   const target = network ? typeof host === 'string' && typeof protocol === 'string' ? protocol + ': ' + host : ''
     : typeof params.command === 'string' ? params.command : '';
-  const offered = Array.isArray(params.availableDecisions) ? params.availableDecisions : ['accept', 'decline'];
-  const decisions = decisionOrder.filter(action => offered.includes(action) && (target || action === 'decline' || action === 'cancel'));
+  const decisions = commandApprovalChoices(params, !!target);
   const permissions = params.additionalPermissions && JSON.stringify(params.additionalPermissions, null, 2) || undefined;
   publish([...pending, { ...scope, kind: 'command', decisions, target, permissions: typeof permissions === 'string' ? permissions : undefined,
     label: network ? 'Network access' : 'Terminal', question: typeof params.reason === 'string' && params.reason.trim()
@@ -197,7 +195,7 @@ export function useTurnRequest(threadId?: string, hostId = 'local') {
   });
 }
 
-function reply(request: TurnRequest, result: { decision: Decision } | { answers: Answers } | PermissionReply | ElicitationReply) {
+function reply(request: TurnRequest, result: { decision: CommandDecision } | { answers: Answers } | PermissionReply | ElicitationReply) {
   const current = pending.find(item => item.hostId === request.hostId && item.id === request.id);
   if (current !== request || current.submitted) return false;
   const submitted = request.kind === 'mcp' && 'action' in result
@@ -220,7 +218,12 @@ function reply(request: TurnRequest, result: { decision: Decision } | { answers:
 
 function CommandApprovalCard({ approval }: { approval: Command }) {
   const Icon = approval.label === 'Terminal' ? SquareTerminal : Globe;
-  return <section className="yard-source-approval" aria-label={approval.label + ' approval'} data-source-command-approval="">
+  const scoped = approval.decisions.filter(choice => choice.scoped);
+  return <section className="yard-source-approval" aria-label={approval.label + ' approval'} data-source-command-approval=""
+    tabIndex={-1} onKeyDown={approvalKeys(() => {
+      const deny = approval.decisions.find(({ decision }) => decision === 'decline' || decision === 'cancel');
+      if (deny) reply(approval, { decision: deny.decision });
+    })}>
     <div role="alert">
       <div className="yard-source-approval-kind"><Icon size={14} aria-hidden="true" />{approval.label}</div>
       <h3>{approval.question}</h3>
@@ -229,8 +232,16 @@ function CommandApprovalCard({ approval }: { approval: Command }) {
     {approval.permissions && <pre>{approval.permissions}</pre>}
     {approval.error && <p role="alert">{approval.error}</p>}
     <div className="yard-source-approval-actions" aria-busy={approval.submitted && !approval.error}>
-      {approval.decisions.map(decision => <button key={decision} type="button" data-primary={decision === 'accept' || undefined}
-        disabled={approval.submitted} onClick={() => reply(approval, { decision })}>{decisionLabels[decision]}</button>)}
+      {approval.decisions.filter(choice => !choice.scoped).map(({ decision, label }) => <button key={JSON.stringify(decision)} type="button" data-primary={decision === 'accept' || undefined}
+        disabled={approval.submitted} onClick={() => reply(approval, { decision })}>{label}</button>)}
+      {scoped.length > 0 && <ToolMenu label="Approval options" triggerButton={<button type="button" disabled={approval.submitted}
+        aria-label="Approval options" title="Approval options"><ChevronDown size={14} aria-hidden="true" /></button>}>
+        {scoped.map(({ decision, label, detail }) => <button key={JSON.stringify(decision)} type="button" role="menuitem" title={detail}
+          disabled={approval.submitted} onClick={event => {
+            event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
+            reply(approval, { decision });
+          }}>{label}</button>)}
+      </ToolMenu>}
     </div>
   </section>;
 }

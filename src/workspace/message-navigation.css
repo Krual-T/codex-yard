@@ -9,6 +9,15 @@
 .yard-source-message-navigation button[data-targeted] { color:var(--color-text-primary); }
 .yard-source-message-navigation button[data-targeted] span { opacity:1; }
 .yard-source-message-navigation button:focus-visible { outline:2px solid var(--color-text-primary); outline-offset:0; border-radius:4px; }
+.yard-source-message-navigation button[data-plan-marker] { height:22px; font-size:10px; }
+.yard-source-message-navigation button .yard-source-plan-navigation-label { height:auto; border-radius:0; background:transparent; }
+.yard-source-plan-navigation { min-width:0; max-height:240px; overflow:auto; box-sizing:border-box; padding:2px 12px 8px; font-size:13px; line-height:18px; }
+.yard-source-plan-navigation h3 { margin:0; padding:5px 0; color:var(--color-text-tertiary); font-size:13px; font-weight:400; }
+.yard-source-plan-navigation button { display:flex; align-items:flex-start; gap:10px; width:100%; border:0; border-radius:8px; padding:6px 0; text-align:start; background:transparent; color:var(--color-text-primary); cursor:pointer; }
+.yard-source-plan-navigation button svg { flex-shrink:0; margin-top:1px; }
+.yard-source-plan-navigation button span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.yard-source-plan-navigation button:hover { background:var(--color-background-primary-ghost-hover); }
+.yard-source-plan-navigation button:focus-visible { outline:2px solid var(--color-text-primary); outline-offset:0; }
 .yard-source-message-navigation-preview { position:absolute; left:36px; width:min(320px,calc(100vw - 72px)); box-sizing:border-box; border-radius:12px; padding:8px; background:var(--color-surface-elevated-secondary, var(--color-surface)); box-shadow:0 4px 24px #0002; color:var(--color-text-primary); pointer-events:none; font-size:12px; line-height:18px; }
 .yard-source-message-navigation-preview strong { display:block; font-weight:600; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .yard-source-message-navigation-preview p { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; margin:4px 0 0; white-space:pre-line; color:var(--color-text-secondary); }
@@ -16,5 +25,6 @@
 .yard-source-message-navigation-status { position:sticky; bottom:8px; width:fit-content; margin-inline:auto; border-radius:8px; padding:6px 10px; background:var(--color-surface); color:var(--color-text-secondary); font-size:12px; z-index:21; }
 .yard-source-message-navigation-status button { text-decoration:underline; }
 [data-message-navigation-flash] [data-user-message-bubble] { animation:yard-message-navigation-flash 1400ms ease-out; }
+[data-source-plan-card][data-message-navigation-flash] { animation:yard-message-navigation-flash 1400ms ease-out; }
 @keyframes yard-message-navigation-flash { 0%,30% { box-shadow:0 0 0 4px color-mix(in srgb,var(--color-text-primary) 12%,transparent); } 100% { box-shadow:0 0 0 0 transparent; } }
-@media(prefers-reduced-motion:reduce) { .yard-source-message-navigation button span { transition:none; } [data-message-navigation-flash] [data-user-message-bubble] { animation:none; } }
+@media(prefers-reduced-motion:reduce) { .yard-source-message-navigation button span { transition:none; } [data-message-navigation-flash] [data-user-message-bubble], [data-source-plan-card][data-message-navigation-flash] { animation:none; } }

@@ -7,6 +7,7 @@ import { readProjectAppearance, type ProjectAppearance } from './project-appeara
 
 export interface StartupThread {
   id: string; title: string; projectId: string | null; active?: true; unread?: true; recencyAt?: number;
+  createdAt?: number; cwd?: string; error?: string;
   attention?: 'approval' | 'input';
 }
 export interface StartupProject { id: string; label: string; pinned?: true; appearance?: ProjectAppearance; threadOrder?: string[] }
@@ -39,7 +40,7 @@ export function visibleSidebarThreads(threads: readonly StartupThread[], limit: 
     if (seen.has(thread.id)) return false;
     const inPreview = seen.size < limit;
     seen.add(thread.id);
-    if (inPreview || thread.active || thread.unread || thread.attention ||
+    if (inPreview || thread.active || thread.unread || thread.attention || thread.error ||
         thread.id === selectedId || pendingIds?.has(thread.id)) return true;
     hidden++;
     return false;
@@ -54,27 +55,31 @@ export function sidebarActivity(threads: readonly StartupThread[], pendingIds?: 
     if (seen.has(thread.id)) continue;
     seen.add(thread.id);
     if (thread.active) working++;
-    if (thread.attention || pendingIds?.has(thread.id)) attention++;
+    if (thread.attention || thread.error || pendingIds?.has(thread.id)) attention++;
     if (!thread.active && thread.unread) unread++;
   }
   return [working ? `${working} working` : '', attention ? `${attention} need attention` : '', unread ? `${unread} unread` : '']
     .filter(Boolean).join(' · ');
 }
 
-function startupThreadActivity(value: unknown): Pick<StartupThread, 'active' | 'attention'> {
+function startupThreadActivity(value: unknown, turns?: unknown): Pick<StartupThread, 'active' | 'attention' | 'error'> {
   const status = record(value);
-  if (status.type !== 'active') return {};
+  const latest = Array.isArray(turns) ? record(turns.at(-1)) : {};
+  const message = record(latest.error).message;
+  if (status.type === 'systemError') return { error: typeof message === 'string' ? message : 'This chat encountered a system error.' };
+  if (status.type !== 'active') return latest.status === 'failed' && typeof message === 'string' ? { error: message } : {};
   const flags = Array.isArray(status.activeFlags) ? status.activeFlags : [];
-  return { active: true, ...(flags.includes('waitingOnApproval') ? { attention: 'approval' as const }
-    : flags.includes('waitingOnUserInput') ? { attention: 'input' as const } : {}) };
+  if (flags.includes('waitingOnApproval')) return { attention: 'approval' };
+  if (flags.includes('waitingOnUserInput')) return { attention: 'input' };
+  return { active: true };
 }
 
 /** A single metadata read confirms activity and its read receipt together.
  * Membership and eligibility still come from the ordinary sidebar listing. */
 export function reconcileSidebarThread(row: StartupThread, result: ThreadResponse): StartupThread {
   if (result.thread.id !== row.id) return row;
-  const { active: _active, attention: _attention, ...rest } = row;
-  return { ...rest, ...startupThreadActivity(result.thread.status),
+  const { active: _active, attention: _attention, error: _error, ...rest } = row;
+  return { ...rest, ...startupThreadActivity(result.thread.status, result.thread.turns),
     ...(result.readState ? { unread: result.readState.firstUnread != null ? true : undefined } : {}),
     recencyAt: threadRecency(result.thread) || row.recencyAt };
 }
@@ -146,10 +151,12 @@ export function startupSidebar(threads: ObjectValue[], globals: ObjectValue, rec
         const id = String(thread.id), projectId = projectFor(thread);
         const name = typeof thread.name === 'string' ? thread.name.trim() : '';
         const preview = typeof thread.preview === 'string' ? thread.preview.trim().split('\n')[0] : '';
-        return { id, title: (name || preview || '新对话').slice(0, 240), projectId,
+        return { id, title: name || preview || '新对话', projectId,
+          ...(typeof thread.cwd === 'string' ? { cwd: thread.cwd } : {}),
+          ...(typeof thread.createdAt === 'number' ? { createdAt: thread.createdAt } : {}),
           ...(receipts[id]?.firstUnread != null ? { unread: true } as const : {}),
           ...(threadRecency(thread as unknown as PriorityThread) ? { recencyAt: threadRecency(thread as unknown as PriorityThread) } : {}),
-          ...startupThreadActivity(thread.status) };
+          ...startupThreadActivity(thread.status, thread.turns) };
       }),
   };
 }

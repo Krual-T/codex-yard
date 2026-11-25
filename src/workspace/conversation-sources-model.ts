@@ -11,6 +11,7 @@ export type ConversationSources = {
   files: PromptAttachment[];
   integrations: SourceIntegration[];
   web: { searchCount: number; queries: string[]; pages: SourceWebPage[] };
+  history?: { loading: boolean; error?: string; scannedTurns: number; totalTurns: number; retry(): void };
 };
 export type SourceItemsByTurn = ReadonlyMap<string, readonly ThreadItemSummary[]>;
 

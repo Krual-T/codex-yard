@@ -11,6 +11,22 @@ import { createSharedBackendForwarder } from '../src/native/shared-backend.ts';
 import { attachedPrompt, composerInput } from '../src/workspace/composer-input.ts';
 
 for (const method of ['turn/start', 'turn/steer', 'thread/queue/add']) {
+  test(`${method} preserves a pasted request when handing off its Windows file`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'yard-pasted-handoff-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = join(root, 'Pasted text.txt');
+    const text = '粘贴的用户请求\n' + '原文🙂'.repeat(1300);
+    await writeFile(source, text);
+    const pasted = { name: 'Pasted text.txt', path: 'C:\\Temp\\Pasted text.txt', image: false, pastedText: {} };
+    const result = await handoffAttachments({ method, params: { input: composerInput('', [pasted]) } },
+      () => copyAttachment(source, pasted.name, join(root, 'attachments'))) as { params: { input: { text: string }[] } };
+    const prompt = attachedPrompt(result.params.input[0]!.text);
+    assert.equal(prompt.text, '');
+    assert.deepEqual(prompt.attachments[0]?.pastedText, {});
+    assert.match(result.params.input[0]!.text, /Pasted text contains the user's request\./);
+    await rm(source);
+    assert.equal(await readFile(prompt.attachments[0]!.path, 'utf8'), text);
+  });
   test(`${method} snapshots Windows images and documents before forwarding, with matching references`, async t => {
     const root = await mkdtemp(join(tmpdir(), 'yard-handoff-'));
     t.after(() => rm(root, { recursive: true, force: true }));

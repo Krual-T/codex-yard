@@ -45,6 +45,8 @@ changes. Neither runtime artifact starts or imports a desktop renderer.
 
 The npm dependencies are declared in `package.json` and locked in `package-lock.json`. They retain the licenses and notices distributed in their packages. `npm ci` installs them locally; `node_modules/` stays outside Git.
 
+`d3-force` 3.0.0 and its `d3-dispatch`, `d3-quadtree` and `d3-timer` dependencies (ISC, Copyright 2010-2021 Mike Bostock) provide the document graph's force simulation. They are bundled into a separate Web Worker, with the shared copyright and permission notice retained in `document-network-worker.ts` and its generated bundle. Layout and rendering integration are project-authored.
+
 `web-push` 4.0.0 (MPL-2.0) supplies Web Push encryption and VAPID signing. Its source and dependencies are installed as npm packages, retain their shipped notices, and are used by the server without modification. They are not included in the browser bundles or the Chrome companion.
 
 The Chrome companion bundles this project's transport and declares dependencies on `chrome-devtools-mcp` and `ws`. It is generated into `.local/` during the host build. It does not contain Chrome, browser profiles, cookies, or paired-device credentials.

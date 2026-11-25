@@ -1,0 +1,20 @@
+.yard-source-text-viewer { display: flex; flex-direction: column; flex: 1; width: 100%; min-height: 0; min-width: 0; }
+.yard-source-text-toolbar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--color-border); font-size: 12px; }
+.yard-source-text-toolbar > label { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 100px; }
+.yard-source-text-toolbar input { min-width: 0; padding: 4px; color: var(--color-text-primary); background: transparent; }
+.yard-source-text-toolbar input[type="search"] { width: 100%; }
+.yard-source-text-toolbar input[type="number"] { width: 65px; }
+.yard-source-text-toolbar form { display: flex; align-items: center; margin-inline-start: auto; }
+.yard-source-text-toolbar button { display: grid; place-items: center; min-width: 24px; min-height: 26px; padding-inline: 4px; border-radius: 5px; }
+.yard-source-text-toolbar button:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-text-toolbar button:disabled { opacity: .4; }
+.yard-source-text-toolbar > [role="status"] { white-space: nowrap; color: var(--color-text-tertiary); }
+.yard-source-text-scroll { flex: 1; min-height: 0; overflow: auto; }
+.yard-source-text-scroll .yard-source-file-text { width: max-content; min-width: 100%; padding: 8px 0; margin: 0; white-space: pre; }
+.yard-source-text-line { display: flex; min-height: 1.5em; padding-inline-end: 16px; content-visibility: auto; contain-intrinsic-size: auto 1.5em; }
+.yard-source-text-line[data-selected-line="true"] { background: var(--color-background-info, var(--alpha-10)); }
+.yard-source-line-number { display: inline-block; flex: none; width: 6ch; padding-inline: 1ch; margin-inline-end: 1ch; color: var(--color-text-tertiary); text-align: end; user-select: none; }
+.yard-source-line-content { display: inline-block; }
+.yard-source-text-line mark { background: #f4ce5a; color: #171717; border-radius: 2px; }
+.yard-source-text-more { display: block; margin: 8px auto 16px; padding: 6px 12px; border-radius: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.yard-source-text-more:hover { background: var(--color-background-primary-ghost-hover); }

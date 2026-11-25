@@ -18,16 +18,22 @@ import { record } from '../src/native/protocol.ts';
 import type { ObjectValue } from '../src/native/protocol.ts';
 import type { Page as RpcPage, TurnSummary } from '../lib/codex-protocol.ts';
 import { fileTransferLimit } from '../src/native/file-limits.ts';
+import { attachedPrompt } from '../src/workspace/composer-input.ts';
 
 const root = await mkdtemp('/tmp/yard-paste-'), dataDir = join(root, 'data');
+const pastedTextOnly = process.argv.includes('--pasted-text-only');
+const sourceWorkspace = pastedTextOnly || process.argv.includes('--source-workspace');
 const output = resolve(process.env.AGENTS_PASTE_EVIDENCE ?? '.local/file-paste');
 await Promise.all([mkdir(dataDir), mkdir(output, { recursive: true })]);
 if (process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT) await cp(process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT, join(dataDir, 'configuration-snapshot'), { recursive: true });
-const report: ObjectValue = { renderer: '26.1013.40934', provider: 'loopback scripted Responses', checks: [], errors: [] };
+const report: ObjectValue = { renderer: sourceWorkspace ? 'React workspace' : '26.1013.40934', provider: 'loopback scripted Responses', checks: [], errors: [] };
 const checks = report.checks as string[], errors = report.errors as string[];
 let replies = 0;
+const modelRequests: string[] = [];
 const provider = createServer(async (request, response) => {
-  for await (const _chunk of request) { /* Consume fixture input. */ }
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  modelRequests.push(Buffer.concat(chunks).toString('utf8'));
   const id = 'paste-response-' + ++replies;
   const item = { id: 'paste-message-' + replies, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'PASTE_READY', annotations: [] }] };
   response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -47,6 +53,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 let page: Page | undefined;
 let sshd: ReturnType<typeof spawn> | undefined, sshLog = '';
 const originalPath = process.env.PATH;
+const releases: (() => void)[] = [];
 async function until(predicate: () => Promise<boolean> | boolean, label: string) {
   for (let i = 0; i < 600; i++) { if (await predicate()) return; await delay(100); }
   throw new Error('Timed out: ' + label);
@@ -94,7 +101,8 @@ try {
   await writeFile(join(root, 'bin', 'ssh'), `#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${root}/known_hosts -o IdentitiesOnly=yes "$@"\n`, { mode: 0o700 });
   process.env.PATH = join(root, 'bin') + ':' + originalPath;
   await writeFile(join(dataDir, 'native-state.json'), JSON.stringify({ globals: { 'remote-connection-auto-connect-by-host-id': { [remoteId]: true } } }));
-  app = await createNativeWorkbench({ port: 0, dataDir, codexHome: local.home, socketPath: local.socket, workspace: root,
+  if (pastedTextOnly) await writeFile(join(dataDir, 'projects.json'), JSON.stringify([{ name: 'Paste draft project', path: root }]));
+  app = await createNativeWorkbench({ port: 0, sourceWorkspace, dataDir, codexHome: local.home, socketPath: local.socket, workspace: root,
     hostCatalog: { hosts: [{ hostId: remoteId, displayName: 'Paste SSH fixture', sshAlias: null, sshHost: userInfo().username + '@127.0.0.1', sshPort, identity: clientKey }], projects: [], assignments: {} },
     sshStream: (_host, onPaths) => { onPaths?.({ homeDirectory: root, codexHome: remote.home }); return createConnection(remote.socket); },
     httpFetch: async () => new Response('Offline fixture', { status: 503 }) });
@@ -108,7 +116,7 @@ try {
   // Observe the tiny result inside the page: Chromium's inspector discards
   // response bodies when the associated request exceeds its cache budget.
   await page.exposeFunction('yardObserveUpload', (ok: boolean, value: { fsPath: string }) => {
-    if (ok) uploads.push(value); else errors.push('Upload: ' + JSON.stringify(value));
+    if (ok) uploads.push(value); else if (record(value).error !== 'PASTED_UPLOAD_FAILURE') errors.push('Upload: ' + JSON.stringify(value));
   });
   await page.addInitScript(() => {
     const fetch = window.fetch;
@@ -130,6 +138,166 @@ try {
     await page!.getByText('PASTE_READY', { exact: true }).first().waitFor({ timeout: 30000 });
     await page!.locator('.ProseMirror[contenteditable=true]').last().waitFor();
   };
+  const editor = page.locator('.ProseMirror[contenteditable=true]').last();
+  if (pastedTextOnly) {
+    const cards = page.locator('[data-composer-attachments] [data-pasted-text-attachment]');
+    const sample = (length: number) => '粘贴请求🙂\n' + 'x'.repeat(length - '粘贴请求🙂\n'.length - 1) + '\n';
+    const editorText = () => editor.evaluate(element => [...element.children].map(node => node.textContent).join('\n'));
+    const pasteText = async (text: string) => {
+      await page!.evaluate(text => navigator.clipboard.writeText(text), text);
+      await editor.focus(); await editor.press('Control+V');
+    };
+    const ready = () => cards.getByRole('link', { name: 'Pasted text.txt', exact: true }).waitFor();
+    const remove = () => cards.getByRole('button', { name: 'Remove Pasted text.txt', exact: true }).click();
+    const move = () => cards.getByRole('button', { name: 'Move Pasted text.txt to composer', exact: true }).click();
+    const waitSaved = () => until(() => page!.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem('native-atoms') ?? '{}')
+      ['yard-recovered-composer-files-v1'] ?? {}).includes('characterCount')), 'saved pasted draft metadata');
+    await page.goto(app.url + '/?initialRoute=%2F', { waitUntil: 'domcontentloaded' });
+    await editor.waitFor();
+    await page.evaluate(async () => {
+      const host = window as unknown as {
+        workbenchStartupSidebar: { load(): Promise<{ projects: { id: string }[] }> };
+        workbenchSelectLocalProject(id: string): Promise<unknown>;
+      };
+      const { projects } = await host.workbenchStartupSidebar.load();
+      if (!projects[0]) throw new Error('Missing pasted draft project');
+      await host.workbenchSelectLocalProject(projects[0].id);
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' }); await editor.waitFor();
+    await page.locator('.yard-source-home-project').waitFor();
+    await editor.fill('Keep the home request.'); await pasteText(sample(5000)); await ready(); await waitSaved();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.yard-source-home-project').waitFor(); await ready();
+    assert.equal(await editorText(), 'Keep the home request.');
+    assert.ok((await cards.innerText()).includes('5,000 characters'));
+    await move(); await cards.waitFor({ state: 'detached' });
+    assert.ok((await editorText()).startsWith('Keep the home request.'));
+    assert.ok((await editorText()).endsWith(sample(5000)));
+    await editor.fill('');
+    checks.push('A new-chat draft with a saved project survives async project loading after reload, retaining its request and exact pasted file');
+    await open(local);
+    await pasteText(sample(4999));
+    assert.equal(await editorText(), sample(4999)); assert.equal(await cards.count(), 0);
+    await editor.fill('');
+    for (const length of [5000, 6000, 25000, 25001]) {
+      await pasteText(sample(length)); await ready();
+      assert.equal(await editorText(), '');
+      assert.equal(await cards.count(), 1);
+      assert.ok((await cards.innerText()).includes(length.toLocaleString() + ' characters'));
+      assert.ok((await cards.locator('.yard-source-pasted-text-preview').innerText()).startsWith('粘贴请求🙂'));
+      assert.equal(await cards.getByRole('button', { name: 'Move Pasted text.txt to composer' }).isEnabled(), length <= 25000);
+      if (length === 5000) await page.screenshot({ path: join(output, 'pasted-text-card.png') });
+      if (length <= 25000) {
+        await move(); await cards.waitFor({ state: 'detached' });
+        assert.equal(await editorText(), sample(length));
+        await editor.press('Control+Z'); assert.equal(await editorText(), '');
+        await editor.press('Control+Shift+Z'); assert.equal(await editorText(), sample(length));
+        await editor.fill('');
+      } else await remove();
+    }
+    checks.push('Real Ctrl+V: 4,999 remains inline; 5,000/6,000 fold; 25,000 restores and 25,001 stays a file; restore preserves UTF-8, newlines and undo/redo');
+
+    await editor.fill('Summarize this request.'); await pasteText(sample(5000)); await ready(); await waitSaved();
+    await page.reload({ waitUntil: 'domcontentloaded' }); await ready();
+    assert.equal(await editorText(), 'Summarize this request.');
+    assert.ok((await cards.innerText()).includes('5,000 characters'));
+    await move(); await cards.waitFor({ state: 'detached' });
+    assert.ok((await editorText()).includes(sample(5000).trimEnd()));
+    assert.ok((await editorText()).startsWith('Summarize this request.'));
+    await editor.fill('');
+    checks.push('Reload restores the short request, pasted-file marker, excerpt and count; moving the saved file back reads its full original bytes');
+
+    await page.route('**/api/files/upload?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"PASTED_UPLOAD_FAILURE"}' }));
+    await pasteText(sample(6000));
+    await cards.getByRole('button', { name: 'Retry upload Pasted text.txt', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Send message', exact: true }).isDisabled(), true);
+    await page.unroute('**/api/files/upload?**');
+    await cards.getByRole('button', { name: 'Retry upload Pasted text.txt', exact: true }).click(); await ready();
+    await remove();
+    await page.route('**/api/files/upload?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"PASTED_UPLOAD_FAILURE"}' }));
+    await pasteText(sample(5000));
+    await cards.getByRole('button', { name: 'Retry upload Pasted text.txt', exact: true }).waitFor();
+    await move(); await cards.waitFor({ state: 'detached' });
+    assert.equal(await editorText(), sample(5000)); await editor.fill('');
+    await page.unroute('**/api/files/upload?**');
+    checks.push('Failed pasted uploads block Send, retry the original bytes, and can be moved back before any file has been staged');
+
+    for (const [backend, hostId] of [[local, 'local'], [remote, remoteId]] as const) {
+      await open(backend, hostId);
+      await editor.fill(''); await pasteText(sample(6000)); await ready(); await waitSaved();
+      await page.reload({ waitUntil: 'domcontentloaded' }); await ready();
+      await move(); await cards.waitFor({ state: 'detached' });
+      assert.equal(await editorText(), sample(6000));
+      await editor.fill(''); await pasteText(sample(6000)); await ready();
+      const before = calls.length;
+      await page.getByRole('button', { name: 'Send message', exact: true }).click();
+      await until(() => calls.slice(before).some(call => call.hostId === hostId && call.method === 'turn/start'), 'paste-only send on ' + hostId);
+      const sent = calls.slice(before).find(call => call.hostId === hostId && call.method === 'turn/start')!;
+      const prompt = String(record((sent.params.input as unknown[])[0]).text);
+      const parsed = attachedPrompt(prompt);
+      assert.equal(parsed.text, ''); assert.equal(parsed.attachments.length, 1); assert.ok(parsed.attachments[0]!.pastedText);
+      assert.equal(await readFile(parsed.attachments[0]!.path, 'utf8'), sample(6000));
+      assert.match(prompt, /Pasted text contains the user's request\./);
+      assert.ok(!prompt.includes(sample(6000)), 'long text stays in the file');
+      if (hostId === remoteId) assert.ok(parsed.attachments[0]!.path.startsWith(remote.home + '/attachments/'));
+      await until(() => modelRequests.some(body => body.includes(parsed.attachments[0]!.path) && body.includes("Pasted text contains the user's request.")), 'pasted-request role reaches the real CLI provider');
+      await until(async () => (await backend.connection.request('thread/read', { threadId: backend.threadId, includeTurns: false })).thread.status?.type !== 'active', 'pasted turn completes');
+    }
+    checks.push('Local and real OpenSSH transfer: refresh/restore and paste-only send preserve exact UTF-8 bytes; real CLI forwards the file path and request role to the model provider');
+
+    await open(local); await editor.fill('Keep my short request.'); await pasteText(sample(5000)); await ready();
+    await page.locator('input[type=file]').setInputFiles({ name: 'reference.txt', mimeType: 'text/plain', buffer: Buffer.from('Reference document') });
+    await page.getByRole('link', { name: 'reference.txt', exact: true }).waitFor();
+    const before = calls.length;
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await until(() => calls.slice(before).some(call => call.method === 'turn/start'), 'mixed document send');
+    const sent = calls.slice(before).find(call => call.method === 'turn/start')!;
+    const prompt = attachedPrompt(String(record((sent.params.input as unknown[])[0]).text));
+    assert.equal(prompt.text, 'Keep my short request.');
+    assert.equal(prompt.attachments.filter(file => file.pastedText).length, 1);
+    assert.equal(prompt.attachments.filter(file => !file.pastedText).length, 1);
+    await until(async () => (await local.connection.request('thread/read', { threadId: local.threadId, includeTurns: false })).thread.status?.type !== 'active', 'mixed turn completes');
+    checks.push('Mixed ordinary documents and pasted content keep their respective roles alongside the user’s short request');
+
+    await open(local); await editor.fill('Keep this text.'); await pasteText(sample(5000)); await ready();
+    await page.route('**/api/files/content?**', route => route.fulfill({ status: 503, body: 'Fixture read interrupted' }));
+    await move(); await cards.getByRole('alert').filter({ hasText: 'Could not read pasted text' }).waitFor();
+    assert.equal(await editorText(), 'Keep this text.');
+    assert.equal(await cards.count(), 1);
+    await page.unroute('**/api/files/content?**');
+    checks.push('A failed restore read shows an error and retains both the card and existing request');
+    let releaseRead!: () => void;
+    const reading = new Promise<void>(done => { releaseRead = done; }); releases.push(releaseRead);
+    let readRequested = false;
+    await page.route('**/api/files/content?**', async route => { readRequested = true; await reading; await route.continue(); });
+    await move(); await until(() => readRequested, 'held pasted file read');
+    await remove(); await cards.waitFor({ state: 'detached' });
+    const readResponse = page.waitForResponse(response => response.url().includes('/api/files/content?'));
+    releaseRead(); await readResponse; await page.unroute('**/api/files/content?**');
+    assert.equal(await editorText(), 'Keep this text.');
+    checks.push('Removing a pasted card while its restore read is pending discards the late text');
+
+    await open(local); await editor.fill('');
+    let releaseUpload!: () => void;
+    const held = new Promise<void>(done => { releaseUpload = done; }); releases.push(releaseUpload);
+    let requested = false;
+    await page.route('**/api/files/upload?**', async route => { requested = true; await held; await route.continue(); });
+    await pasteText(sample(5000)); await until(() => requested, 'held pasted upload');
+    await page.locator('[data-app-action-sidebar-thread-row]').filter({ hasText: 'File paste remote' }).first().click();
+    await editor.waitFor();
+    const count = uploads.length;
+    releaseUpload(); await until(() => uploads.length > count, 'released pasted upload');
+    await page.unroute('**/api/files/upload?**');
+    assert.equal(await cards.count(), 0); assert.equal(await editorText(), '');
+    checks.push('Switching conversation during a pasted upload discards its late result without changing the new editor');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Show sidebar', exact: true }).waitFor();
+    await pasteText(sample(5000)); await ready();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.screenshot({ path: join(output, 'pasted-text-mobile.png') });
+    checks.push('The pasted card and its controls stay within the narrow composer');
+  } else {
   const selected: InputFile[] = [
     { name: '中文说明.txt', type: 'text/plain', data: Buffer.from('文件粘贴\n').toString('base64') },
     { name: '同名.bin', type: 'application/octet-stream', data: Buffer.from([0, 255, 17]).toString('base64') },
@@ -141,7 +309,6 @@ try {
   for (const file of selected) assert.ok((await Promise.all(uploads.map(u => readFile(u.fsPath)))).some(bytes => bytes.equals(Buffer.from(file.data, 'base64'))));
   assert.equal(new Set(uploads.map(u => u.fsPath)).size, selected.length);
   checks.push('DOM file paste: Chinese name and equal filenames with distinct bytes attach through the native composer');
-  const editor = page.locator('.ProseMirror[contenteditable=true]').last();
   const word = await readFile(resolve('vendor/codex-app/26.1013.40934/webview/assets/project-brief-e08b85749970.docx'));
   await paste([{ name: '拖入的文档.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: word.toString('base64') }], 'drop');
   await page.getByText('拖入的文档.docx', { exact: true }).first().waitFor();
@@ -215,12 +382,14 @@ try {
   await page.unroute('**/api/files/upload?**');
   assert.equal(await page.getByText('late.txt', { exact: true }).count(), 0);
   checks.push('same-page conversation switch while an upload is pending discards the stale attachment');
+  }
   assert.deepEqual(errors, []); report.ok = true;
 } catch (error) {
   report.ok = false; report.failure = String(error);
   if (page) await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});
   throw error;
 } finally {
+  releases.forEach(release => release());
   await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
   await browser?.close(); await app?.close();
   if (sshd && sshd.exitCode === null) { sshd.kill('SIGTERM'); await once(sshd, 'exit'); }

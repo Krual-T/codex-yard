@@ -8,3 +8,17 @@
   margin: 0;
   vertical-align: middle;
 }
+.yard-source-markdown-image-button {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  cursor: zoom-in;
+  vertical-align: middle;
+}
+.yard-source-markdown-image-button:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}

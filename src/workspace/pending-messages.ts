@@ -3,6 +3,7 @@ import type { ThreadItemSummary, TurnSummary } from '../../lib/codex-protocol.ts
 
 export type PendingMessage = {
   id: string; input: readonly unknown[]; turnId?: string; after?: string; afterTurnId?: string; startedAt: number;
+  deliveryUnknown?: 'creation' | 'delivery';
 };
 const empty: readonly PendingMessage[] = [];
 export const conversationScope = (threadId: string, hostId: string) => hostId === 'local' ? threadId : hostId + ':' + threadId;
@@ -27,6 +28,16 @@ export class PendingMessages {
   remove(scope: string, id: string) {
     const before = this.read(scope), after = before.filter(message => message.id !== id);
     if (before.length !== after.length) this.write(scope, after);
+  }
+  markUnknown(scope: string, id: string, deliveryUnknown: 'creation' | 'delivery') {
+    this.write(scope, this.read(scope).map(message => message.id === id ? { ...message, deliveryUnknown } : message));
+  }
+  move(from: string, to: string, id: string, turnId?: string) {
+    const message = this.read(from).find(message => message.id === id);
+    if (!message) return;
+    const moved = { ...message, ...(turnId ? { turnId } : {}) };
+    this.write(to, [...this.read(to).filter(message => message.id !== id), moved]);
+    if (from !== to) this.remove(from, id);
   }
   confirm(scope: string, turns: readonly TurnSummary[]) {
     const ids = new Set(turns.flatMap(turn => turn.items.flatMap(item =>

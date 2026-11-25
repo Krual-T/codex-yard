@@ -1,11 +1,11 @@
 import { Brain, Check, ChevronDown, ChevronLeft, ChevronRight, Hand, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import type { SessionConfig, SessionSettings } from '../../lib/codex-protocol.ts';
 import { sessionSettings, threadSettings } from '../../lib/session-settings.ts';
 import { modelIdentity, modelSelection } from '../native/model-selection.ts';
 import { browserAtoms, composerModelPage, composerModels, composerPermissions, onThreadSettings, projectRoot, readComposerConfig, resumeThread,
-  saveComposerModel, updateComposerThread, WorkspaceRequestError, writeAtom, type ComposerModel, type ComposerPermission } from './host.ts';
+  saveComposerModel, setConversationMode, updateComposerThread, WorkspaceRequestError, writeAtom, type ComposerModel, type ComposerPermission } from './host.ts';
 import { ContextUsageIndicator, type ConversationUsageController } from './conversation-usage.tsx';
 import type { TurnStream } from './turn-stream.ts';
 
@@ -16,11 +16,13 @@ type Settings = {
   values: Partial<SessionSettings>;
 };
 
-export function useComposerOptions(stream?: TurnStream, projectId?: string, hostId = 'local', destinationKnown = true) {
+export function useComposerOptions(stream?: TurnStream, projectId?: string, hostId = 'local', destinationKnown = true, draftSource?: TurnStream) {
   const threadId = stream?.threadId;
-  const key = threadId ? hostId + ':' + threadId : 'new:' + (projectId ?? '');
+  const source = stream ?? draftSource;
+  const key = threadId ? hostId + ':' + threadId : draftSource ? 'draft:' + hostId + ':' + draftSource.threadId : 'new:' + (projectId ?? '');
   const [snapshot, setSnapshot] = useState<Settings>();
   const [permission, setPermission] = useState<{ key: string; choice: ComposerPermission }>();
+  const [draftMode, setDraftMode] = useState<{ key: string; mode: 'default' | 'plan' }>();
   const [pending, setPending] = useState<string>();
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const currentKey = useRef(key);
@@ -31,8 +33,8 @@ export function useComposerOptions(stream?: TurnStream, projectId?: string, host
   }, [key]);
 
   async function read(refresh = false): Promise<Settings> {
-    if (stream) {
-      const result = await stream.resume(resumeThread, refresh);
+    if (source) {
+      const result = await source.resume(resumeThread, refresh);
       return { key, cwd: result.thread.cwd, values: threadSettings(result) };
     }
     const cwd = projectId ? await projectRoot(projectId, hostId) : undefined;
@@ -44,7 +46,7 @@ export function useComposerOptions(stream?: TurnStream, projectId?: string, host
     if (!destinationKnown) return;
     let current = true;
     let received: Partial<SessionSettings> = {};
-    const cleanup = threadId && onThreadSettings(threadId, event => {
+    const cleanup = source && onThreadSettings(source.threadId, event => {
       received = { ...received, ...threadSettings(event) };
       setSnapshot(previous => ({ ...(previous?.key === key ? previous : { key }), values: {
         ...(previous?.key === key ? previous.values : {}), ...received,
@@ -64,7 +66,7 @@ export function useComposerOptions(stream?: TurnStream, projectId?: string, host
       cancelAnimationFrame(frame);
       cancelAnimationFrame(afterPaint);
     };
-  }, [key, threadId, projectId, hostId, destinationKnown, stream]);
+  }, [key, projectId, hostId, destinationKnown, source]);
 
   const settings = destinationKnown && snapshot?.key === key ? snapshot : undefined;
   const draftPermission = permission?.key === key ? permission.choice : undefined;
@@ -96,13 +98,21 @@ export function useComposerOptions(stream?: TurnStream, projectId?: string, host
 
   return {
     hostId, settings, draftPermission, pending: pending === key, failure: failure?.key === key ? failure.message : undefined,
-    projectless: !threadId && !projectId,
+    projectless: !source && !projectId,
+    mode: draftMode?.key === key ? draftMode.mode : settings?.values.collaborationMode ?? 'default',
+    chooseMode(mode: 'default' | 'plan') {
+      if (draftSource && !stream) return;
+      if (threadId) return change(() => setConversationMode(threadId, mode, hostId));
+      setDraftMode({ key, mode });
+    },
     choosePermission(choice: ComposerPermission) {
+      if (draftSource && !stream) return;
       if (!choice.allowed) return;
       if (threadId) void change(() => updateComposerThread(threadId, { yardPermissionChoice: choice.id }, hostId));
       else setPermission({ key, choice });
     },
     chooseModel(model: string, effort?: string) {
+      if (draftSource && !stream) return;
       if (threadId) void change(() => updateComposerThread(threadId, { model, effort }, hostId));
       else if (settings?.config) void change(() => saveComposerModel(settings.config!, model, effort, hostId));
     },
@@ -115,13 +125,14 @@ const permissionHelp = 'https://learn.chatgpt.com/docs/sandboxing?surface=app';
 const menuControls = '[role^="menuitem"]:not(:disabled), input:not(:disabled)';
 const fullAccessWarningAtom = 'full-access-warning-dismissed-at-v2';
 
-function Menu({ name, label, placement, opening, children, disabled }: {
+function Menu({ name, label, placement, opening, children, disabled, triggerRef }: {
   name: string;
   label: ReactNode;
   placement: 'start' | 'end';
   opening?(): void;
   children(close: () => void): ReactNode;
   disabled?: boolean;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -153,7 +164,8 @@ function Menu({ name, label, placement, opening, children, disabled }: {
   }
   return <>
     <button type="button" className={'yard-source-toolbar-trigger yard-source-toolbar-' + placement}
-      ref={trigger} aria-label={name} aria-haspopup="menu" aria-expanded={open} disabled={disabled} popoverTarget={id} onClick={activate}>
+      ref={element => { trigger.current = element; if (triggerRef) triggerRef.current = element; }}
+      aria-label={name} aria-haspopup="menu" aria-expanded={open} disabled={disabled} popoverTarget={id} onClick={activate}>
       {label}
     </button>
     <div popover="auto" role="menu" aria-orientation="vertical" aria-label={name} tabIndex={-1} id={id} ref={ref}
@@ -324,7 +336,12 @@ function ModelPicker({ options, catalog, close }: { options: Options; catalog?: 
   </>;
 }
 
-export function ComposerToolbar({ options, usage, disabled }: { options: Options; usage: ConversationUsageController; disabled: boolean }) {
+export type ComposerToolbarHandle = { model(): void; permissions(): void };
+export function ComposerToolbar({ options, usage, disabled, ref }: {
+  options: Options; usage: ConversationUsageController; disabled: boolean; ref?: Ref<ComposerToolbarHandle>;
+}) {
+  const modelTrigger = useRef<HTMLButtonElement>(null), permissionTrigger = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => ({ model() { modelTrigger.current?.click(); }, permissions() { permissionTrigger.current?.click(); } }), []);
   const values = options.settings?.values;
   const picked = permissionId(options);
   const hostId = options.hostId;
@@ -346,7 +363,7 @@ export function ComposerToolbar({ options, usage, disabled }: { options: Options
   const label = picked ? permissionLabels[picked]?.[0] ?? picked.slice('profile:'.length) : 'Permissions';
   const Icon = picked === 'full-access' ? ShieldAlert : automatic(values) ? ShieldCheck : Hand;
   return <>
-    <Menu name="Change permissions" placement="start" opening={permission.refresh}
+    <Menu name="Change permissions" placement="start" opening={permission.refresh} triggerRef={permissionTrigger}
       disabled={!options.settings || options.pending || disabled} label={<span className={picked === 'full-access' ? 'yard-source-permission-warning' : undefined}>
         <Icon size={16} aria-hidden="true" /><span>{label}</span>{picked !== 'full-access' && <ChevronDown size={12} aria-hidden="true" />}
       </span>}>{close => <>
@@ -366,7 +383,7 @@ export function ComposerToolbar({ options, usage, disabled }: { options: Options
     </>}</Menu>
     <div className="yard-source-model-trigger-group">
     <ContextUsageIndicator usage={usage.contextUsage} />
-    <Menu name={modelName + (effort ? ' ' + (powerLabels[effort] ?? effort) : '')} placement="end" opening={models.refresh}
+    <Menu name={modelName + (effort ? ' ' + (powerLabels[effort] ?? effort) : '')} placement="end" opening={models.refresh} triggerRef={modelTrigger}
       disabled={!options.settings || options.pending || disabled} label={<span><span>{modelName}</span>
         {effort && <span className="text-tertiary">{powerLabels[effort] ?? effort}</span>}<ChevronDown size={12} aria-hidden="true" />
         <Brain className="yard-source-compact-model-icon" size={16} aria-hidden="true" /></span>}>

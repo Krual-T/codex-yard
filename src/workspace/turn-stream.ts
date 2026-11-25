@@ -5,10 +5,29 @@ import { isSourceItem, type SourceItemsByTurn } from './conversation-sources-mod
 import { placeRequestActivity } from './turn-request-activity.ts';
 import { mcpAppUri } from './mcp-app-model.ts';
 import { conversationScope, pendingMessages } from './pending-messages.ts';
+import { lastMatching, notificationStateItem, readHookRun, readTurnPlan, retainedStateItem, reviewEvent, upsertHookRun } from './turn-state-events.ts';
+import type { WorkspaceTurn } from './turn-types.ts';
+export type { WorkspaceTurn } from './turn-types.ts';
 
-export type WorkspaceTurn = TurnSummary & { diff?: string; retryMessage?: string };
 const empty: readonly WorkspaceTurn[] = [];
-function items(previous: readonly ThreadItemSummary[], incoming: readonly ThreadItemSummary[]) {
+function observedState(turn: WorkspaceTurn) {
+  return { ...(turn.plan !== undefined ? { plan: turn.plan } : {}),
+    ...(turn.planResolved !== undefined ? { planResolved: turn.planResolved } : {}),
+    ...(turn.hookRuns !== undefined ? { hookRuns: turn.hookRuns } : {}) };
+}
+const hasObservedState = (turn: WorkspaceTurn) => turn.plan !== undefined || turn.planResolved !== undefined || !!turn.hookRuns?.length;
+function items(previous: readonly ThreadItemSummary[], incoming: readonly ThreadItemSummary[], preferPrevious = false) {
+  if (preferPrevious) {
+    const observed = new Map(previous.map(item => [item.id, item]));
+    incoming = incoming.map(item => {
+      const previous = observed.get(item.id);
+      if (!previous) return item;
+      // A saved final reply can repair a missed suffix after a disconnect.
+      if (item.type === 'agentMessage' && typeof item.text === 'string' &&
+          typeof previous.text === 'string' && item.text.startsWith(previous.text)) return { ...previous, ...item };
+      return previous;
+    });
+  }
   const positions = new Map(incoming.map((item, index) => [item.id, index]));
   const merged: ThreadItemSummary[] = [];
   let cursor = 0;
@@ -30,12 +49,17 @@ function retainedActivity(saved: TurnSummary, observed: readonly ThreadItemSumma
   const anchors = new Set(saved.items.map(item => item.id));
   // A running app frame keeps its activity anchors until a full saved read.
   // Otherwise a summary would move it past the final answer and remount it.
-  return saved.itemsView !== 'full' && (saved.status === 'interrupted' || saved.id === inspectedTurnId || observed.some(mcpAppUri))
-    ? observed.filter(item => isActivity(item) || anchors.has(item.id)) : [];
+  if (saved.itemsView === 'full') return observed.some(notificationStateItem)
+    ? observed.filter(item => notificationStateItem(item) || anchors.has(item.id)) : [];
+  const expanded = saved.status === 'interrupted' || saved.id === inspectedTurnId || observed.some(mcpAppUri);
+  // A paginated summary omits earlier assistant messages as well as tools.
+  // Omission is not a deletion: keep every observed message until a full read.
+  return observed.filter(item => item.type === 'agentMessage' || retainedStateItem(item) ||
+    anchors.has(item.id) || expanded && isActivity(item));
 }
 
-/** Terminal history owns the prompt and final reply. Keep visible activity
- * while a stopped or inspected turn loads its full saved activity. */
+/** Summaries fill saved items without removing observed assistant blocks.
+ * A full saved turn can replace the corresponding transient contents. */
 export function mergeLiveTurns(history: readonly TurnSummary[] = empty, live: readonly WorkspaceTurn[],
   inspectedTurnId?: string): readonly WorkspaceTurn[] {
   if (!live.length) return history;
@@ -44,9 +68,9 @@ export function mergeLiveTurns(history: readonly TurnSummary[] = empty, live: re
     const saved = merged.get(turn.id);
     if (saved && saved.status !== 'inProgress') {
       const activity = retainedActivity(saved, turn.items, inspectedTurnId);
-      if (activity.length || turn.diff !== undefined || turn.retryMessage !== undefined) {
-        merged.set(turn.id, { ...saved,
-          items: activity.length ? items(activity, saved.items) : saved.items,
+      if (activity.length || turn.diff !== undefined || turn.retryMessage !== undefined || hasObservedState(turn)) {
+        merged.set(turn.id, { ...saved, ...observedState(turn),
+          items: activity.length ? items(activity, saved.items, saved.itemsView !== 'full') : saved.items,
           ...(turn.diff !== undefined ? { diff: turn.diff } : {}),
           ...(turn.retryMessage !== undefined ? { retryMessage: turn.retryMessage } : {}) });
       }
@@ -54,7 +78,17 @@ export function mergeLiveTurns(history: readonly TurnSummary[] = empty, live: re
     }
     merged.set(turn.id, saved ? { ...turn, items: items(saved.items, turn.items) } : turn);
   }
-  return [...merged.values()];
+  const ordered = [...merged.values()];
+  for (const admission of live) {
+    if (!admission.hookAdmission || !admission.hookAdmissionBeforeTurnId) continue;
+    const position = ordered.findIndex(turn => turn.id === admission.id);
+    if (position < 0) continue;
+    const [observed] = ordered.splice(position, 1);
+    const before = ordered.findIndex(turn => turn.id === admission.hookAdmissionBeforeTurnId);
+    // A historical admission belongs to its window, not after newer work.
+    if (before >= 0) ordered.splice(before, 0, observed!);
+  }
+  return ordered;
 }
 
 export class TurnStream {
@@ -105,6 +139,7 @@ export class TurnStream {
   disconnect() {
     if (!this.listening) return;
     this.listening = false;
+    this.attachment = undefined;
     window.removeEventListener('message', this.receive);
     if (this.frame !== undefined) window.cancelAnimationFrame(this.frame);
     this.frame = undefined;
@@ -152,8 +187,22 @@ export class TurnStream {
       const turn = record(params.turn);
       if (typeof turn.id !== 'string') return;
       if (turn.status !== 'inProgress' && turn.status !== 'completed' && turn.status !== 'failed' && turn.status !== 'interrupted') return;
+      if (message.method === 'turn/started') {
+        for (const admission of this.turns.values()) if (admission.hookAdmission) {
+          if (admission.hookRuns?.some(({ run }) => run.status === 'blocked' || run.status === 'failed' || run.status === 'stopped')) {
+            if (!admission.hookAdmissionBeforeTurnId) this.turns.set(admission.id, { ...admission, hookAdmissionBeforeTurnId: turn.id });
+            continue;
+          }
+          this.turns.delete(admission.id);
+          const prior = this.turns.get(turn.id);
+          this.turns.set(turn.id, { id: turn.id, status: turn.status, items: [], ...prior,
+            hookRuns: [...admission.hookRuns ?? [], ...prior?.hookRuns ?? []] });
+        }
+      }
       this.patchTurn({ id: turn.id, status: turn.status,
-        items: Array.isArray(turn.items) ? turn.items as ThreadItemSummary[] : [],
+        // Like the pinned client, completion owns status/timing, not items.
+        // Its sparse item snapshot may predate deltas already on screen.
+        items: message.method === 'turn/started' && Array.isArray(turn.items) ? turn.items as ThreadItemSummary[] : [],
         ...(typeof turn.startedAt === 'number' ? { startedAt: turn.startedAt }
           : message.method === 'turn/started' ? { startedAt: this.turns.get(turn.id)?.startedAt ?? Date.now() / 1000 } : {}),
         ...(typeof turn.completedAt === 'number' ? { completedAt: turn.completedAt } : {}),
@@ -162,8 +211,38 @@ export class TurnStream {
         ...(turn.error ? { error: turn.error as TurnSummary['error'] } : {}) });
       return;
     }
+    if (message.method === 'hook/started' || message.method === 'hook/completed') {
+      const run = readHookRun(params.run);
+      if (!run) return;
+      const matched = lastMatching(this.turns.values(), turn => !!turn.hookRuns?.some(entry => entry.run.id === run.id &&
+        (entry.run.status === 'running' || run.completedAt !== null && entry.run.completedAt === run.completedAt)));
+      const active = lastMatching(this.turns.values(), turn => turn.status === 'inProgress');
+      const turnId = typeof params.turnId === 'string' ? params.turnId : matched?.id ?? active?.id ?? this.activeHistoryAnchor?.turnId ?? 'hook-admission:' + run.id;
+      const current = this.turns.get(turnId);
+      const admission = params.turnId == null && !active && !this.activeHistoryAnchor && (!current || current.hookAdmission);
+      this.patchTurn({ id: turnId, status: current?.status ?? (admission ? 'completed' : 'inProgress'), items: [],
+        hookRuns: upsertHookRun(current?.hookRuns, run), ...(admission ? { hookAdmission: true } : {}) });
+      return;
+    }
     if (typeof params.turnId !== 'string') return;
     const current = this.turns.get(params.turnId);
+    if (message.method === 'turn/plan/updated' && (!current || current.status === 'inProgress')) {
+      const plan = readTurnPlan(params);
+      if (plan) this.patchTurn({ id: params.turnId, status: 'inProgress', items: [], plan });
+      return;
+    }
+    if (message.method === 'model/rerouted' && typeof params.fromModel === 'string' && typeof params.toModel === 'string' && typeof params.reason === 'string') {
+      const item = { id: 'model-rerouted:' + JSON.stringify([params.fromModel, params.toModel, params.reason]), type: 'modelRerouted',
+        fromModel: params.fromModel, toModel: params.toModel, reason: params.reason };
+      this.patchTurn({ id: params.turnId, status: current?.status ?? 'inProgress', items: [item] });
+      return;
+    }
+    const reviewId = 'automatic-approval-review:' + params.reviewId;
+    const review = reviewEvent(message.method, params, current?.items.find(item => item.id === reviewId));
+    if (review) {
+      this.patchTurn({ id: params.turnId, status: current?.status ?? 'inProgress', items: [review] });
+      return;
+    }
     if (message.method === 'turn/diff/updated' && typeof params.diff === 'string') {
       this.patchTurn({ id: params.turnId, status: current?.status ?? 'inProgress', items: [], diff: params.diff });
       return;
@@ -204,6 +283,11 @@ export class TurnStream {
     } else this.patchTurn(turn);
   }
 
+  resolvePlan(turnId: string) {
+    const turn = this.turns.get(turnId);
+    this.patchTurn({ id: turnId, status: turn?.status ?? 'completed', items: [], planResolved: true });
+  }
+
   persisted(turns: readonly TurnSummary[]) {
     let changed = false;
     const latest = turns.at(-1);
@@ -211,10 +295,11 @@ export class TurnStream {
     for (const turn of turns) if (turn.status !== 'inProgress') {
       const live = this.turns.get(turn.id);
       const activity = live ? retainedActivity(turn, live.items, this.inspectedTurnId) : [];
-      if (live && (activity.length || live.diff !== undefined || live.retryMessage !== undefined)) {
+      if (live && (activity.length || live.diff !== undefined || live.retryMessage !== undefined || hasObservedState(live))) {
         if (!live.historyOwned || live.items.length !== activity.length || live.status !== turn.status) {
           this.turns.set(turn.id, {
-            id: turn.id, status: turn.status, items: activity, diff: live.diff, retryMessage: live.retryMessage, historyOwned: true,
+            id: turn.id, status: turn.status, items: activity, diff: live.diff, retryMessage: live.retryMessage,
+            ...observedState(live), historyOwned: true,
           });
           changed = true;
         }
@@ -252,8 +337,7 @@ export class TurnStream {
         });
         return next;
       });
-      const savedIds = new Set(restored.map(item => item.id));
-      this.patchTurn({ ...turn, items: [...restored, ...(previous?.items.filter(item => !savedIds.has(item.id)) ?? [])],
+      this.patchTurn({ ...turn, items: items(previous?.items ?? [], restored),
         startedAt: typeof turn.startedAt === 'number' ? turn.startedAt : previous?.startedAt }, true);
     }
   }
@@ -272,9 +356,11 @@ export class TurnStream {
     const revision = this.historyRevision;
     const read = load(this.threadId, turnId, this.hostId).then(activity => {
       if (revision !== this.historyRevision) throw new Error('The conversation changed while loading activity.');
+      const observed = this.turns.get(turnId)?.items ?? [];
+      const combined = observed.some(notificationStateItem) ? items(observed.filter(item => notificationStateItem(item) || !isActivity(item)), activity) : activity;
       if (this.dropHistoryActivity(turnId)) this.schedule();
       this.rememberSources(turnId, activity, true);
-      return activity;
+      return combined;
     }).finally(() => { this.activityReads.delete(turnId); });
     this.activityReads.set(turnId, read);
     return read;
@@ -283,7 +369,11 @@ export class TurnStream {
   private dropHistoryActivity(turnId: string) {
     const settled = this.turns.get(turnId);
     if (!settled?.historyOwned || !settled.items.length) return false;
-    if (settled.diff !== undefined || settled.retryMessage !== undefined) this.turns.set(turnId, { ...settled, items: [] });
+    const stateItems = settled.items.filter(item => retainedStateItem(item) || item.type === 'agentMessage' || !isActivity(item));
+    if (stateItems.length === settled.items.length) return false;
+    if (settled.diff !== undefined || settled.retryMessage !== undefined || hasObservedState(settled) || stateItems.length) {
+      this.turns.set(turnId, { ...settled, items: stateItems });
+    }
     else this.turns.delete(turnId);
     return true;
   }

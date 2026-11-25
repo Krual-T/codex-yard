@@ -17,6 +17,7 @@ import { supportsAttachedThreads } from '../lib/codex-protocol.ts';
 import { createCliResponsesFixture } from './cli-responses-fixture.ts';
 
 const root = await mkdtemp('/tmp/yard-sidechat-'), codexHome = join(root, 'codex'), dataDir = join(root, 'data');
+const sourceWorkspace = process.argv.includes('--source-workspace');
 const output = resolve(process.env.AGENTS_SIDECHAT_EVIDENCE ?? '.local/sidechat-threads');
 await Promise.all([mkdir(codexHome), mkdir(dataDir), mkdir(output, { recursive: true })]);
 if (process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT) await cp(process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT,
@@ -82,9 +83,10 @@ async function stopBackend() {
 }
 let app: Awaited<ReturnType<typeof createNativeWorkbench>> | undefined, browser: Browser | undefined, page: Page | undefined;
 const checks: string[] = [], errors: string[] = [], requests: ObjectValue[] = [];
-const report: ObjectValue = { checks, errors, renderer: '26.1013.40934', provider: 'loopback scripted Responses' };
+const report: ObjectValue = { checks, errors, renderer: sourceWorkspace ? 'React workspace' : '26.1013.40934', provider: 'loopback scripted Responses' };
 async function startYard() {
   app = await createNativeWorkbench({ port: 0, dataDir, codexHome, workspace: root, socketPath,
+    sourceWorkspace,
     hostCatalog: { hosts: [], projects: [], assignments: {} }, httpFetch: async () => new Response('Offline fixture', { status: 503 }) });
 }
 function complete(id: string) {
@@ -118,8 +120,9 @@ async function summaryState() {
   }));
 }
 const summary = () => page!.locator('[data-summary-panel-variant]:visible:not([aria-hidden="true"] *):not([inert] *)').first();
-const row = (id: string) => summary().locator('[data-yard-sidechat-id="' + id + '"]').first();
-const rootRows = (id: string) => page!.locator('#app-shell-sidebar [data-app-action-sidebar-thread-id="local:' + id + '"]');
+const childAttribute = sourceWorkspace ? 'data-attached-thread-id' : 'data-yard-sidechat-id';
+const row = (id: string) => summary().locator('[' + childAttribute + '="' + id + '"]').first();
+const rootRows = (id: string) => page!.locator('[data-app-action-sidebar-thread-id="local:' + id + '"]');
 async function openSummary(id: string) {
   const exit = page!.getByRole('button', { name: /^(退出完整视图|Exit full view)$/ });
   if (await exit.count()) await exit.click();
@@ -147,6 +150,12 @@ function summaryPainted(wanted: boolean) {
   return painted === wanted;
 }
 async function openSidechat() {
+  if (sourceWorkspace) {
+    await page!.getByRole('button', { name: 'Chat actions', exact: true }).click();
+    await page!.getByRole('menuitem', { name: 'New side chat', exact: true }).click();
+    await page!.getByRole('complementary', { name: 'Side chat', exact: true }).getByRole('textbox').waitFor();
+    return;
+  }
   await page!.getByRole('button', { name: /^(新(?:建)?标签页|New tab)$/ }).first().click();
   const exit = page!.getByRole('button', { name: /^(退出完整视图|Exit full view)$/ });
   if (await exit.count()) await exit.click();
@@ -154,8 +163,12 @@ async function openSidechat() {
   await page!.getByText('This side chat is saved with its parent. Closing this panel keeps its history and running tasks.', { exact: true }).waitFor({ timeout: 20000 });
 }
 async function closeSidechat() {
+  if (sourceWorkspace && !await page!.getByRole('complementary', { name: 'Side chat', exact: true }).isVisible()) {
+    await page!.getByRole('button', { name: 'Open right sidebar', exact: true }).click();
+  }
   const right = page!.getByRole('complementary').last();
-  await right.locator('[data-tab-id]:has([role="tab"][aria-selected="true"]) [data-app-shell-tab-close-button]').click();
+  await right.locator(sourceWorkspace ? '.yard-source-labeled-tab[data-active="true"] > [data-app-shell-tab-close-button]'
+    : '[data-tab-id]:has([role="tab"][aria-selected="true"]) [data-app-shell-tab-close-button]').click();
   assert.equal(await page!.getByRole('dialog').filter({ hasNot: page!.locator('[data-summary-panel-variant]') }).count(), 0,
     'Saved sidechats do not show the unrecoverable-close dialog');
 }
@@ -207,10 +220,24 @@ try {
   checks.push('Native sidebar rows have no wrapper or disclosure; the original Summary lazily loads sidechats');
 
   await openSidechat();
+  if (sourceWorkspace) {
+    assert.equal(requests.filter(request => request.method === 'thread/fork').length, 0);
+    assert.equal((await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data.length, 0);
+    await closeSidechat();
+    assert.equal((await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data.length, 0);
+    await openSidechat();
+    renameTo = '🩺 Sidechat named by its agent';
+    await page!.getByRole('textbox').last().fill('SIDECHAT_REPLY');
+    await page!.getByRole('textbox').last().press('Enter');
+    await page!.getByText('Sidechat saved response', { exact: true }).waitFor({ timeout: 20000 });
+    checks.push('Opening and closing an empty React sidechat makes no backend child; its first send creates and persists exactly one child');
+  }
   const fork = requests.find(request => request.method === 'thread/fork')!;
   assert.equal(record(fork.params).attachToSource, true); assert.equal(record(fork.params).ephemeral, false);
   assert.ok(String(record(fork.params).developerInstructions).includes('You may rename this side conversation with the available set_thread_title tool.'));
   assert.ok(String(record(fork.params).developerInstructions).includes('Omit threadId so the tool targets this side conversation.'));
+  assert.ok(String(record(fork.params).developerInstructions).includes('Side chats omit the separate project field and field separator.'));
+  assert.ok(String(record(fork.params).developerInstructions).includes('The parent main chat keeps its own title format.'));
   const children = await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id });
   assert.equal(children.data.length, 1);
   const id = children.data[0]!.id;
@@ -219,17 +246,19 @@ try {
   await openSummary(parent.id);
   await row(id).waitFor();
   assert.equal(await summary().getByText('Side chats', { exact: true }).count(), 1, 'Only the original localized section is rendered');
-  assert.equal(await summary().locator('[data-yard-sidechat-id="' + id + '"]').count(), 1, 'An open saved child has one row');
+  assert.equal(await summary().locator('[' + childAttribute + '="' + id + '"]').count(), 1, 'An open saved child has one row');
   assert.equal(await page!.locator('[data-yard-sidechat-summary]').count(), 0, 'The added Summary surface has been removed');
   assert.equal(await rootRows(id).count(), 0);
   assert.ok(await rootRows(parent.id).count() > 0);
   await capture('01-created');
   checks.push('The actual Side chat action creates a persistent attachment in the parent Summary, without a child at the sidebar root');
 
-  renameTo = '🩺 Sidechat named by its agent';
-  await page!.getByRole('textbox').last().fill('SIDECHAT_REPLY');
-  await page!.getByRole('textbox').last().press('Enter');
-  await page!.getByText('Sidechat saved response', { exact: true }).waitFor({ timeout: 20000 });
+  if (!sourceWorkspace) {
+    renameTo = '🩺 Sidechat named by its agent';
+    await page!.getByRole('textbox').last().fill('SIDECHAT_REPLY');
+    await page!.getByRole('textbox').last().press('Enter');
+    await page!.getByText('Sidechat saved response', { exact: true }).waitFor({ timeout: 20000 });
+  }
   await openSummary(parent.id);
   const titled = (await app!.control.request('thread/read', { threadId: id, includeTurns: false })).thread;
   assert.equal(titled.name, '🩺 Sidechat named by its agent', 'The model can rename its own saved sidechat');
@@ -238,7 +267,7 @@ try {
   await row(id).getByText(titled.name, { exact: true }).waitFor();
   checks.push('A model-generated MCP call omits threadId and renames only the sidechat; its tool result and native Summary update agree');
   await app!.control.request('thread/name/set', { threadId: id, name: 'Side chat' }, { mutating: true });
-  await row(id).getByText('SIDECHAT_REPLY', { exact: true }).waitFor();
+  if (!sourceWorkspace) await row(id).getByText('SIDECHAT_REPLY', { exact: true }).waitFor();
   await app!.control.request('thread/name/set', { threadId: id, name: 'Saved side conversation' }, { mutating: true });
   await row(id).getByText('Saved side conversation', { exact: true }).waitFor();
   await capture('02-before-close');
@@ -275,14 +304,23 @@ try {
   await openPage(id);
   await openSummary(id);
   await openSidechat();
+  if (sourceWorkspace) {
+    renameTo = '🩺 Sidechat renamed in the background'; renameWait = gate;
+    await page!.getByRole('textbox').last().fill('SIDECHAT_RUNNING');
+    await page!.getByRole('textbox').last().press('Enter');
+    await page!.getByRole('region', { name: 'Side chat conversation', exact: true }).waitFor();
+  }
   const nested = await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: id });
   assert.equal(nested.data.length, 1);
   const nestedId = nested.data[0]!.id;
   await openSummary(id);
   await row(nestedId).waitFor();
-  renameTo = '🩺 Sidechat renamed in the background'; renameWait = gate;
-  await page!.getByRole('textbox').last().fill('SIDECHAT_RUNNING');
-  await page!.getByRole('textbox').last().press('Enter');
+  if (sourceWorkspace) await row(nestedId).click();
+  else {
+    renameTo = '🩺 Sidechat renamed in the background'; renameWait = gate;
+    await page!.getByRole('textbox').last().fill('SIDECHAT_RUNNING');
+    await page!.getByRole('textbox').last().press('Enter');
+  }
   for (let attempt = 0; ; attempt++) {
     if ((await app!.control.request('thread/read', { threadId: nestedId, includeTurns: false })).thread.status.type === 'active') break;
     if (attempt > 100) throw new Error('The nested sidechat did not start');

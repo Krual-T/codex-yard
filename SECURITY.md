@@ -10,6 +10,8 @@ With this node's Tailscale HTTPS public origin, explicitly opened loopback devel
 
 Keep `.local/`, `.env`, Codex state, SSH identities, browser pairing tokens, runtime logs, and screenshots containing real conversations outside version control. Only the fixed upstream App resources under `vendor/codex-app/` are tracked; personal configuration and cached service responses must not be added there. Data directories and tool sockets are private to the running user.
 
+Office editing uses a separate same-origin POST endpoint for explicitly saving an opened XLSX or PPTX file, up to 10 MiB. Each save revision is bound to its host, path and loaded content for 30 minutes. A changed source, replayed revision or concurrent save returns a conflict; symlink targets are rejected. This path does not broaden the attachment RPC's write permissions. Source-version checking precedes the daemon write; external programs do not participate in a shared filesystem transaction.
+
 Chrome pairing grants access to the selected browser session. Pair only a browser you intend to use with the workspace, approve its native debugging prompt, and disconnect the companion when finished.
 
 Use GitHub private vulnerability reporting for sensitive reports when it is enabled on the repository. Public issues should contain reproducible steps with synthetic data, without credentials or private conversation content.

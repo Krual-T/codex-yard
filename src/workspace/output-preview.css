@@ -1,0 +1,2 @@
+.yard-source-tex-preview { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.yard-source-tex-preview > p { flex: none; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: 12px; }

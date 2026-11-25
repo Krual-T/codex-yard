@@ -48,6 +48,12 @@ the service's configuration. The repository-owned `yard-computer` MCP runtime
 provides Linux X11 desktop control without Codex App. Setup and environment
 boundaries are described in [standalone plugins](standalone-plugins.md).
 
+## Native reply rendering
+
+The React workspace connects all 19 directive names in the pinned Codex `sdd`/`Osd` registry and its special-link dispatcher. File mentions, output cards and Outputs share citation parsing. Templates and suggested tasks fill drafts; details expand natively; both visualization reference formats use the existing sandbox. Thirteen metadata directives render no content and trigger no host actions.
+
+App details use paginated `app/list`; plugins reuse `plugin/installed` and `plugin/read`, with installed summaries available when cloud access is disabled. MCP-resource links use `mcpServer/resource/read`. These reads and file previews retain the conversation's selected host. Skill and thread references reuse file previews and workspace navigation. Cloud Pages retain the original Open page fallback, and Sites references remain presentation-only mentions. These renderer integrations do not add cloud Pages/Sites account services or a template gallery backend.
+
 ## Remaining interfaces
 
 As of 2026-11-06, the original Scheduled page uses Yard-owned task storage and

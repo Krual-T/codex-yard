@@ -1,0 +1,27 @@
+.yard-composer-commands {
+  position: fixed; inset: auto; margin: 0; padding: var(--suggestion-menu-gutter, var(--spacing, 4px)); outline: none;
+  border: var(--suggestion-menu-border-width, 1px) solid var(--color-border);
+  border-radius: var(--radius-suggestion-menu, var(--radius-2xl));
+  box-shadow: var(--suggestion-menu-shadow, none); overflow: hidden;
+}
+.yard-composer-commands:popover-open { display: flex; flex-direction: column; }
+.yard-composer-commands [role="listbox"] { min-height: 0; overflow-y: auto; outline: none; }
+.yard-composer-commands [role="option"] {
+  display: flex; align-items: center; gap: var(--spacing-menu-row-content, 8px); width: 100%; min-width: 0;
+  min-height: var(--app-menu-item-height, 0px); overflow: hidden; text-align: start;
+  padding: var(--suggestion-menu-item-padding, var(--app-menu-item-padding, var(--padding-row-y) var(--padding-row-x)));
+  border-radius: var(--suggestion-menu-item-radius, var(--radius-xl));
+}
+.yard-composer-commands [role="option"]:is([data-active="true"], :hover, :focus-visible) { background: var(--color-background-primary-ghost-hover); }
+.yard-composer-commands [role="option"]:disabled { opacity: .45; cursor: default; }
+.yard-composer-commands [role="option"] > svg { flex: none; }
+.yard-composer-mcp-icon path { fill: currentColor; }
+.yard-composer-command-title, .yard-composer-command-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yard-composer-command-title { flex: 0 1 auto; max-width: 60%; }
+.yard-composer-command-description { flex: 1; }
+.yard-composer-commands[data-source="button"] [role="option"]:not(:has(.yard-composer-command-description)) { gap: var(--spacing-menu-item-content, 6px); }
+.yard-composer-commands[data-source="button"] [role="option"]:not(:has(.yard-composer-command-description)) .yard-composer-command-title { flex: 1; max-width: none; }
+.yard-composer-command-heading { padding-inline: var(--padding-row-x, 8px); padding-block: var(--spacing, 4px); }
+.yard-composer-commands > p { flex: none; padding: var(--app-menu-item-padding, 5px 8px); color: var(--color-text-tertiary); }
+.yard-source-plan-mode { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 8px; color: var(--app-color-text-accent); font-size: 12px; white-space: nowrap; }
+.yard-source-plan-mode:hover { background: var(--color-background-primary-ghost-hover); }

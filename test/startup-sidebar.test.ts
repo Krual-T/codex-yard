@@ -4,7 +4,7 @@ import { compareStartupThreads, reconcileSidebarThread, sidebarActivity, startup
 import type { StartupThread } from '../src/native/startup-sidebar.ts';
 import type { ThreadResponse } from '../lib/codex-protocol.ts';
 
-test('startup metadata respects explicit memberships, project roots and bounded titles without exposing history', () => {
+test('startup navigation metadata respects memberships and full titles without exposing history', () => {
   const globals = {
     'local-projects': { parent: { name: 'Parent', rootPaths: ['/workspace'] }, child: { name: 'Child', rootPaths: ['/workspace/child'] } },
     'thread-project-assignments': { assigned: { projectKind: 'local', projectId: 'parent' }, projectless: { projectKind: 'local', projectId: 'parent' } },
@@ -22,10 +22,11 @@ test('startup metadata respects explicit memberships, project roots and bounded 
   assert.deepEqual(result.pinnedIds, ['assigned']);
   assert.equal(result.selectedProjectId, null);
   assert.deepEqual(result.threads, [
-    { id: 'assigned', title: 'Named thread', projectId: 'parent' },
-    { id: 'projectless', title: 'Preview title', projectId: null },
-    { id: 'nested', title: 'x'.repeat(240), projectId: 'child' },
+    { id: 'assigned', title: 'Named thread', projectId: 'parent', cwd: '/workspace/child' },
+    { id: 'projectless', title: 'Preview title', projectId: null, cwd: '/workspace/child' },
+    { id: 'nested', title: 'x'.repeat(1000), projectId: 'child', cwd: '/workspace/child' },
   ]);
+  assert.doesNotMatch(JSON.stringify(result), /tool-output|rollout\.jsonl/);
   assert.equal(startupSidebar(Array.from({ length: 100 }, (_, id) => ({ id: String(id) })), {}).threads.length, 50);
 });
 
@@ -108,8 +109,8 @@ test('startup projects restore backend approval and input flags without storing 
     { id: 'done', status: { type: 'idle', activeFlags: ['waitingOnApproval'] } },
   ], {});
   assert.deepEqual(result.threads.map(({ id, active, attention }) => ({ id, active, attention })), [
-    { id: 'approval', active: true, attention: 'approval' },
-    { id: 'input', active: true, attention: 'input' },
+    { id: 'approval', active: undefined, attention: 'approval' },
+    { id: 'input', active: undefined, attention: 'input' },
     { id: 'done', active: undefined, attention: undefined },
   ]);
 });

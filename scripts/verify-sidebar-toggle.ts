@@ -79,7 +79,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('crash', () => errors.push('Renderer crashed'));
   await page.goto(app.url, { waitUntil: 'commit' });
-  await page.getByRole('textbox', { name: '随心输入', exact: true }).waitFor({ timeout: 60000 });
+  await page.getByRole('textbox', { name: /^(随心输入|Do anything)$/ }).waitFor({ timeout: 60000 });
   // Let the delayed homepage pagination finish before measuring toggles.
   await page.waitForTimeout(2000);
   const cdp = await page.context().newCDPSession(page);
@@ -138,7 +138,7 @@ try {
   checks.push('Six measured toggles each on the homepage and in a conversation');
   if (!measureOnly) {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-    const editor = page.getByRole('textbox', { name: '和 Codex 一起工作', exact: true });
+    const editor = page.getByRole('textbox', { name: /^(和 Codex 一起工作|Work with Codex)$/ });
     await editor.fill('Sidebar toggle draft');
     await toggle(false);
     const triggerPosition = await trigger().boundingBox();
@@ -186,7 +186,7 @@ try {
     assert.equal(closing.inert, false, 'Inherited inert work must wait until motion completes');
     assert.equal(closing.activations, 0, 'Closing controls must block click and context-menu activation');
     assert.equal(closing.focusedInside, false, 'Closing controls must refuse focus');
-    assert.equal(await page.getByRole('navigation', { name: '聊天记录', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('navigation', { name: /^(聊天记录|Chat history)$/ }).count(), 0);
     await page.keyboard.press('Tab');
     assert.ok(await page.evaluate(() => !document.activeElement?.closest('.app-shell-left-panel')));
     // Interrupt a paused transition using an actual viewport resize. Native
@@ -208,7 +208,7 @@ try {
     assert.ok(scrollTop > 0);
     await toggle(false);
     assert.ok(await sidebar!.evaluate(element => element.isConnected), 'Collapse must preserve the sidebar DOM');
-    assert.equal(await page.getByRole('navigation', { name: '聊天记录', exact: true }).count(), 0, 'Collapsed navigation must leave the accessibility tree');
+    assert.equal(await page.getByRole('navigation', { name: /^(聊天记录|Chat history)$/ }).count(), 0, 'Collapsed navigation must leave the accessibility tree');
     await page.keyboard.press('Tab');
     assert.ok(await page.evaluate(() => !document.activeElement?.closest('.app-shell-left-panel')), 'Tab must skip collapsed navigation');
     await toggle(true);

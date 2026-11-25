@@ -1,6 +1,6 @@
 import type { ThreadItemSummary } from '../../lib/codex-protocol.ts';
 
-export type TurnBlock = { kind: 'prompt' | 'answer' | 'question'; key: string; item: ThreadItemSummary } |
+export type TurnBlock = { kind: 'prompt' | 'answer' | 'question' | 'plan'; key: string; item: ThreadItemSummary } |
   { kind: 'images'; key: string; items: ThreadItemSummary[] } |
   { kind: 'activity'; key: string; after?: string; before?: string };
 
@@ -19,9 +19,11 @@ export function turnTimeline(items: readonly ThreadItemSummary[], active: boolea
     afterPrompt = false;
   }
   for (const item of items) {
+    if (item.type === 'modelRerouted' || item.type === 'automaticApprovalReview' && item.status === 'approved') continue;
     const kind = item.type === 'userMessage' ? 'prompt' :
+      item.type === 'plan' && typeof item.text === 'string' && item.text.trim() ? 'plan' :
       item.type === 'agentMessage' && item.delivery === 'async' && Array.isArray(item.questions) && item.questions.length ? 'question' :
-      item.type === 'agentMessage' && item.phase !== 'commentary' && item.phase !== 'partial_answer' &&
+      item.type === 'agentMessage' && item.phase !== 'commentary' &&
         typeof item.text === 'string' && item.text.trim() ? 'answer' : undefined;
     if (kind) {
       flush(item.id);

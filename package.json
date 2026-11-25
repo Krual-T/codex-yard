@@ -44,6 +44,8 @@
     "test:markdown:ui": "node scripts/verify-markdown-rendering.ts",
     "pretest:file-paste:ui": "npm run build:host",
     "test:file-paste:ui": "node scripts/verify-file-paste.ts",
+    "pretest:pasted-text:ui": "npm run build:host",
+    "test:pasted-text:ui": "node scripts/verify-file-paste.ts --pasted-text-only",
     "test:tablet:ui": "node --use-env-proxy scripts/verify-tablet-sidebar.ts",
     "pretest:workspace-pages:ui": "npm run build:host",
     "test:workspace-pages:ui": "node scripts/verify-workspace-pages.ts",
@@ -91,6 +93,8 @@
     "test:new-chat:ui": "node --use-env-proxy scripts/verify-new-chat.ts",
     "pretest:send:ui": "npm run build:host",
     "test:send:ui": "node scripts/verify-message-submission.ts",
+    "pretest:composer:ui": "npm run build:host",
+    "test:composer:ui": "node scripts/verify-composer-commands.ts",
     "test:terminal:ui": "node --use-env-proxy scripts/verify-terminal.ts",
     "pretest:notifications:ui": "npm run build:host",
     "test:notifications:ui": "node scripts/verify-notifications.ts",
@@ -99,6 +103,7 @@
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "d3-force": "3.0.0",
     "diff": "9.0.0",
     "entities": "8.1.0",
     "lucide-react": "0.468.0",
@@ -117,6 +122,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@types/d3-force": "3.0.10",
     "@types/node": "26.2.0",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

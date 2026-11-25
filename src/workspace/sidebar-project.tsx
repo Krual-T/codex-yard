@@ -1,4 +1,4 @@
-import { Archive, Check, Folder, List, MessageCircle, Pin, PinOff } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, Folder, List, MessageCircle, Pin, PinOff } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectSection, ProjectSectionDestination } from '../native/browser-sidebar-sections.ts';
 import type { SidebarProjectDetails, StartupProject } from '../native/startup-sidebar.ts';
@@ -12,12 +12,13 @@ const ProjectSettings = lazy(() => import('./project-settings.tsx'));
 const ProjectMenuDialog = lazy(() => import('./project-menu-dialog.tsx'));
 type ProjectDialog = 'edit' | 'remove' | 'section' | 'files' | 'archive';
 
-export function SidebarProjectRow({ project, hostId, expanded, selected, activity, toggle, start, update, sections, setSections, onArchived }: {
+export function SidebarProjectRow({ project, hostId, expanded, selected, activity, toggle, start, update, sections, setSections, onArchived, reorder }: {
   project: StartupProject; hostId: string; expanded: boolean; selected: boolean;
   activity?: string;
   toggle(): void; start?: () => void; update(action: ProjectAction): Promise<void>;
   sections: ProjectSection[]; setSections(next: ProjectSection[]): void;
   onArchived(ids: string[], failed: number): void;
+  reorder?(direction: -1 | 1): void;
 }) {
   const [card, setCard] = useState<'pointer' | 'keyboard'>();
   const [editing, setEditing] = useState<ProjectDialog>();
@@ -134,6 +135,8 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
             onClick={dismiss}><WorkspaceIcon name="more" size={14} /></button>}>
           <ToolMenuItem onSelect={() => void pin()}><PinIcon size={15} aria-hidden="true" />{pinLabel}</ToolMenuItem>
           <ToolMenuItem onSelect={() => openSettings('edit')}><WorkspaceIcon name="gear" />Edit</ToolMenuItem>
+          {reorder && <><ToolMenuItem onSelect={() => reorder(-1)}><ArrowUp size={15} />Move up</ToolMenuItem>
+            <ToolMenuItem onSelect={() => reorder(1)}><ArrowDown size={15} />Move down</ToolMenuItem></>}
           <div role="separator" />
           <ToolSubmenu label="Section" icon={<List size={15} aria-hidden="true" />} onOpen={() => {
             setError(undefined);

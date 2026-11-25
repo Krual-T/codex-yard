@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, posix, resolve } from 'node:path';
@@ -92,6 +92,18 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
   const uploads = new Map<string, string>();
   const attachmentDirectories = new Map<string, Set<string>>();
   const creatingAttachments = new Set<string>();
+  const editableRevisions = new Map<string, { hostId: string; target: string; digest: string; expires: number }>();
+  const saving = new Set<string>();
+  // A digest retains a comparison to the loaded document without keeping
+  // another entire Office file in memory for every open editor.
+  const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+  function revision(hostId: string, target: string, data: Buffer) {
+    for (const [key, value] of editableRevisions) if (value.expires < Date.now()) editableRevisions.delete(key);
+    while (editableRevisions.size >= 128) editableRevisions.delete(editableRevisions.keys().next().value!);
+    const value = randomUUID();
+    editableRevisions.set(value, { hostId, target, digest: digest(data), expires: Date.now() + 30 * 60_000 });
+    return value;
+  }
   function host(value: unknown) {
     const hostId = value == null ? 'local' : value;
     if (typeof hostId !== 'string' || hostId !== 'local' && !options.hosts.has(hostId)) throw new Error('未登记的执行主机：' + String(hostId));
@@ -229,6 +241,42 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
   }
 
   async function http(request: IncomingMessage, response: ServerResponse, url: URL, htmlPolicy = visualizationSandboxPolicy) {
+    if (url.pathname === '/api/files/save' && request.method === 'POST') {
+      if (!request.headers['content-type']?.startsWith('application/json')) throw new Error('需要 JSON 文件保存请求');
+      let size = 0; const chunks: Buffer[] = [];
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (size > Math.ceil(previewLimit / 3) * 4 + 65536) throw new Error('编辑文件超过10 MiB，请下载编辑副本');
+        chunks.push(chunk);
+      }
+      const params = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const hostId = host(params.hostId), target = path(params.path, hostId);
+      const expected = typeof params.expectedRevision === 'string' ? editableRevisions.get(params.expectedRevision) : undefined;
+      const conflict = () => {
+        response.writeHead(409, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify({ error: '源文件已变化或编辑版本已过期。请下载编辑副本，或重新载入源文件。' }));
+        return true;
+      };
+      if (!expected || expected.hostId !== hostId || expected.target !== target || expected.expires < Date.now()) return conflict();
+      if (!/\.(xlsx|pptx)$/i.test(target)) throw new Error('只支持保存已打开的 XLSX 或 PPTX 文件');
+      const data = params.base64;
+      if (typeof data !== 'string' || data.length % 4 || /[^A-Za-z0-9+/]/.test(data.replace(/={1,2}$/, ''))) throw new Error('无效的编辑文件内容');
+      const bytesToSave = Buffer.from(data, 'base64');
+      if (!bytesToSave.length || bytesToSave.length > previewLimit) throw new Error('编辑文件超过10 MiB，请下载编辑副本');
+      const key = hostId + ':' + target;
+      if (saving.has(key)) return conflict();
+      saving.add(key);
+      try {
+        const metadata = await daemonMetadata(hostId, target);
+        if (!metadata.isFile || metadata.isSymlink) throw new Error('保存目标必须是普通文件');
+        if (digest(await bytes(hostId, target, previewLimit)) !== expected.digest) return conflict();
+        await options.request(hostId, 'fs/writeFile', { path: target, dataBase64: data }, true);
+        const next = revision(hostId, target, bytesToSave);
+        editableRevisions.delete(String(params.expectedRevision));
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        response.end(JSON.stringify({ revision: next })); return true;
+      } finally { saving.delete(key); }
+    }
     if (['/api/files/download', '/api/files/content', '/api/files/html-preview'].includes(url.pathname) && ['GET', 'HEAD'].includes(request.method || '')) {
       const hostId = host(url.searchParams.get('hostId')), target = path(url.searchParams.get('path'), hostId);
       const name = filename(url.searchParams.get('name') || basename(target));
@@ -237,6 +285,7 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
       if (html && !/\.html?$/i.test(target)) throw new Error('HTML 预览需要 .html 或 .htm 文件');
       const maxBytes = content && url.searchParams.has('maxBytes') ? limit(Number(url.searchParams.get('maxBytes')), fileTransferLimit) : fileTransferLimit;
       const info = await metadata(hostId, target);
+      const modified = info.mtimeMs > 0 && Number.isFinite(info.mtimeMs) ? { 'Last-Modified': new Date(info.mtimeMs).toUTCString() } : {};
       if (!info.isFile) throw new Error('路径不是普通文件');
       if (info.sizeBytes > maxBytes) {
         if (content || html) {
@@ -246,12 +295,14 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
         throw new Error('文件超出大小限制');
       }
       if (request.method === 'HEAD') {
-        response.writeHead(200, { 'Content-Length': info.sizeBytes, 'Cache-Control': 'no-store' }); response.end(); return true;
+        response.writeHead(200, { 'Content-Length': info.sizeBytes, 'Cache-Control': 'no-store', ...modified }); response.end(); return true;
       }
       const data = await bytes(hostId, target, maxBytes, info);
       if (html) new TextDecoder('utf-8', { fatal: true }).decode(data);
       response.writeHead(200, { 'Content-Type': html ? 'text/html; charset=utf-8' : mediaType(target, data), 'Content-Length': data.length,
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'no-store', ...modified,
+        ...(content && data.length <= previewLimit && /\.(xlsx|pptx)$/i.test(target)
+          ? { 'X-Yard-File-Revision': revision(hostId, target, data) } : {}),
         ...(html ? { 'Content-Security-Policy': htmlPolicy, 'X-Content-Type-Options': 'nosniff' }
           : { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replaceAll("'", '%27') }) });
       response.end(data); return true;
@@ -396,5 +447,5 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
     if (!codexHome) throw new Error('附件主机尚未连接');
     return attachmentRequest(method, params, hostId, codexHome);
   }
-  return { fetch: fetchFile, http, rpc, attachmentRequest, uploadLocalFileAttachments, goalObjective, close() { for (const controller of controllers) controller.abort(); uploads.clear(); attachmentDirectories.clear(); creatingAttachments.clear(); } };
+  return { fetch: fetchFile, http, rpc, attachmentRequest, uploadLocalFileAttachments, goalObjective, close() { for (const controller of controllers) controller.abort(); uploads.clear(); attachmentDirectories.clear(); creatingAttachments.clear(); editableRevisions.clear(); saving.clear(); } };
 }

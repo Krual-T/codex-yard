@@ -62,3 +62,35 @@ test('prompts sent without a prior turn stay ahead of incoming work and retain s
   assert.deepEqual(withPendingMessages([started], [first, second]).map(turn => turn.id),
     ['preparing:' + first.id, 'preparing:' + second.id, started.id]);
 });
+
+test('the home prompt remains visible in its new thread until the canonical receipt arrives', () => {
+  const store = new PendingMessages();
+  const message = { ...pending, turnId: undefined };
+  const target = conversationScope('new-thread', 'local');
+  store.add('new-conversation', message);
+  store.move('new-conversation', target, message.id, 'first-turn');
+  store.remove('new-conversation', message.id);
+  const started: TurnSummary = { id: 'first-turn', status: 'inProgress', items: [] };
+  const shown = withPendingMessages([started], store.read(target));
+  assert.equal(store.read('new-conversation').length, 0);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0]?.items[0]?.clientId, message.id);
+  const saved = { ...started, items: [{ id: 'saved-user', type: 'userMessage', clientId: message.id }] };
+  assert.deepEqual(withPendingMessages([saved], store.read(target)), [saved]);
+  store.confirm(target, [saved]);
+  assert.equal(store.read(target).length, 0);
+});
+
+test('an unknown child delivery retains its input and lock until the matching canonical receipt', () => {
+  const store = new PendingMessages(), scope = 'sidechat-draft:remote:parent', target = conversationScope('child', 'remote');
+  store.add(scope, { ...pending, turnId: undefined });
+  store.markUnknown(scope, pending.id, 'delivery');
+  store.move(scope, target, pending.id);
+  assert.equal(store.read(scope).length, 0);
+  assert.equal(store.read(target)[0]?.deliveryUnknown, 'delivery');
+  assert.equal(withPendingMessages([], store.read(target))[0]?.items[0]?.clientId, pending.id);
+  store.confirm(target, [{ ...turn, items: [{ id: 'other', type: 'userMessage', clientId: 'different-client' }] }]);
+  assert.equal(store.read(target).length, 1);
+  store.confirm(target, [{ ...turn, items: [{ id: 'saved', type: 'userMessage', clientId: pending.id }] }]);
+  assert.equal(store.read(target).length, 0);
+});

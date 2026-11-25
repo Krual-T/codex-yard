@@ -286,7 +286,7 @@ try {
     await summary.getByRole('button', { name: 'report.md', exact: true }).click();
     const preview = page.getByRole('complementary', { name: 'Output preview', exact: true });
     await preview.getByText(name + ' output on its own host', { exact: true }).waitFor();
-    const href = (await preview.getByRole('link', { name: 'Download output', exact: true }).getAttribute('href'))!;
+    const href = (await preview.getByRole('link', { name: 'Download file', exact: true }).getAttribute('href'))!;
     assert.equal(new URL(href, app.url).searchParams.get('hostId') ?? 'local', owner);
     const bytes = await context.request.get(app.url + href);
     assert.equal(await bytes.text(), name + ' output on its own host');
@@ -295,15 +295,13 @@ try {
     const newTab = page.getByRole('complementary', { name: 'New tab', exact: true });
     await newTab.getByRole('button', { name: 'Files', exact: true }).click();
     const files = page.getByRole('complementary', { name: 'Files', exact: true });
-    await files.getByRole('button', { name: 'nested', exact: true }).click();
-    await files.getByRole('button', { name: 'detail.txt', exact: true }).click();
+    await files.getByRole('treeitem', { name: 'nested', exact: true }).click();
+    await files.getByRole('treeitem', { name: 'detail.txt', exact: true }).click();
     await files.getByText(name + ' nested file', { exact: true }).waitFor();
-    await files.getByRole('button', { name: 'Back to files', exact: true }).click();
-    await files.getByRole('button', { name: 'Parent folder', exact: true }).click();
     const search = files.getByRole('searchbox', { name: 'Search files', exact: true });
     await search.fill('detail');
     await search.press('Enter');
-    await files.getByRole('button', { name: 'nested/detail.txt', exact: true }).click();
+    await files.getByRole('treeitem', { name: 'detail.txt', exact: true }).click();
     await files.getByText(name + ' nested file', { exact: true }).waitFor();
     const fileDownload: URL = new URL((await files.getByRole('link', { name: 'Download file', exact: true }).getAttribute('href'))!, app.url);
     assert.equal(fileDownload.searchParams.get('hostId') ?? 'local', owner);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { latestReasoningHeading, lexMessage, linkedWorkspaceOutputs } from '../src/workspace/output-files.ts';
-import { attachmentOutput } from '../src/workspace/output-types.ts';
+import { attachmentOutput, outputFromLink } from '../src/workspace/output-types.ts';
 import { fixtureTurn } from './fake-codex.ts';
 import { walkTokens, type Tokens } from 'marked';
 
@@ -35,6 +35,19 @@ test('Attachments select the same document preview as workspace files', () => {
   for (const [name, preview] of [['page.html', 'html'], ['report.markdown', 'text'], ['plot.svg', 'image'],
     ['report.DOCX', 'office'], ['data.xlsx', 'office'], ['slides.pptx', 'office'], ['paper.pdf', 'pdf'], ['archive.zip', null]] as const) {
     assert.equal(attachmentOutput({ name, path: '/tmp/' + name, image: false }).preview, preview);
+  }
+});
+
+test('Explicit file links open temporary images on the selected host and reject unsupported URLs', () => {
+  const cwd = '/home/fixture/project';
+  const path = '/tmp/review/image #1%.jpeg';
+  for (const href of ['/tmp/review/image%20%231%25.jpeg', 'file:///tmp/review/image%20%231%25.jpeg', 'sandbox:/tmp/review/image%20%231%25.jpeg']) {
+    assert.deepEqual(outputFromLink(href, cwd), { path, name: 'image #1%.jpeg', preview: 'image' });
+  }
+  assert.equal(outputFromLink('../figure.png', cwd)?.path, '/home/fixture/figure.png');
+  for (const href of ['https://example.test/image.png', 'file://other-host/tmp/image.png',
+    '/tmp/image%2Fhidden.png', '/tmp/image%5Chidden.png', '/tmp/image%00.png', 'javascript:alert(1)', '/tmp/secret.env']) {
+    assert.equal(outputFromLink(href, cwd), undefined, href);
   }
 });
 

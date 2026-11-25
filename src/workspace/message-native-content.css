@@ -1,0 +1,23 @@
+.yard-source-message-markdown .yard-reply-mention {
+  display: inline; padding: 0; border: 0; border-radius: 4px; background: transparent;
+  font: inherit; text-align: start; vertical-align: baseline; cursor: pointer;
+}
+.yard-reply-mention-icon { display: inline-flex; }
+.yard-reply-mention-icon > svg { width: 100%; height: 100%; }
+.yard-reply-mention:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+.yard-reply-outline-button { --color-background-primary-soft-alpha: rgba(255, 255, 255, .96); }
+[data-theme="dark"] .yard-reply-outline-button { --color-background-primary-soft-alpha: rgba(255, 255, 255, .03); }
+.yard-reply-template .tortilla-result-open { border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; }
+.yard-reply-details > summary::-webkit-details-marker { display: none; }
+.yard-reply-details[open] > summary > svg { transform: rotate(90deg); }
+.yard-reply-details > div > :first-child { margin-top: 0; }
+.yard-reply-details > div > :last-child { margin-bottom: 0; }
+.yard-reply-task > div { overflow-wrap: anywhere; }
+.yard-reply-output-card { font-size: 16px; line-height: 1.5; }
+.yard-reply-output-open { border: 0; background: transparent; cursor: pointer; }
+.yard-reply-output-menu { position: fixed; inset: auto; margin: 0; min-width: 180px; padding: 4px; box-shadow: var(--shadow-lg); }
+.yard-reply-output-menu > :is(button, a) { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-lg); background: transparent; color: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.yard-reply-output-menu > :is(button, a):hover { background: var(--color-background-primary-ghost-hover); }
+.yard-reply-resource-content { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55vh; overflow: auto; }
+.yard-reply-source-line { display: block; min-height: 1lh; }
+.yard-reply-source-line[data-selected-line="true"] { background: var(--color-background-accent, color-mix(in srgb, var(--color-text-accent) 15%, transparent)); }

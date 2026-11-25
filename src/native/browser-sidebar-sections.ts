@@ -13,8 +13,22 @@ interface Link { id: string; hostSectionIds: Record<string, string>; mixedItemKe
   pendingDeletionHostIdsByItemKey?: Record<string, string[]>; legacyHostIds?: string[]; itemHostSlots?: (string | null)[] }
 interface Preferences { links: Link[]; collapsedSectionIds: string[]; sectionOrder: string[] }
 interface NativeSection { id: string; name: string; appearance: unknown; threadIds: string[] }
-export interface ProjectSection { id: string; name: string; projectIds: string[] }
+export interface SidebarThreadReference { id: string; hostId: string }
+export type SidebarSectionItem = { type: 'project'; id: string } | ({ type: 'thread' } & SidebarThreadReference);
+export interface ProjectSection { id: string; name: string; projectIds: string[];
+  threads?: SidebarThreadReference[]; items?: SidebarSectionItem[]; hostSectionIds?: Record<string, string>; collapsed?: boolean }
 export type ProjectSectionDestination = { id: string } | { name: string } | null;
+export interface SidebarSectionsBridge {
+  snapshot(): ProjectSection[];
+  load(): Promise<ProjectSection[]>;
+  move(id: string, destination: ProjectSectionDestination): Promise<ProjectSection[]>;
+  create(name: string, hostId?: string): Promise<ProjectSection[]>;
+  rename(id: string, name: string): Promise<ProjectSection[]>;
+  remove(id: string): Promise<ProjectSection[]>;
+  collapse(id: string, collapsed: boolean): Promise<ProjectSection[]>;
+  reorder(ids: string[]): Promise<ProjectSection[]>;
+  moveThread(threadId: string, hostId: string, destination: ProjectSectionDestination, beforeThreadId?: string): Promise<ProjectSection[]>;
+}
 const projectKeyPrefix = 'codex:project:';
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
@@ -153,7 +167,114 @@ export class BrowserSidebarSections {
     return [...ids].flatMap(id => {
       const section = keys.get(id);
       return section ? [{ id, name: section.name, projectIds: section.itemKeys.flatMap(key =>
-        key.startsWith(projectKeyPrefix) ? [key.slice(projectKeyPrefix.length)] : []) }] : [];
+        key.startsWith(projectKeyPrefix) ? [key.slice(projectKeyPrefix.length)] : []),
+        threads: section.itemKeys.flatMap(key => {
+          const id = threadId(key);
+          return id ? [{ id, hostId: saved?.threadHostIds?.[id] ?? 'local' }] : [];
+        }), items: section.itemKeys.flatMap<SidebarSectionItem>(key => {
+          if (key.startsWith(projectKeyPrefix)) return [{ type: 'project', id: key.slice(projectKeyPrefix.length) }];
+          const id = threadId(key);
+          return id ? [{ type: 'thread', id, hostId: saved?.threadHostIds?.[id] ?? 'local' }] : [];
+        }), hostSectionIds: { ...section.hostSectionIds },
+        collapsed: (saved?.collapsedSectionIds ?? preferences?.collapsedSectionIds ?? []).includes(id) }] : [];
+    });
+  }
+  collapse(id: string, collapsed: boolean): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      const state = this.current[defaultAccount] ?? shape(null);
+      const ids = new Set(state.collapsedSectionIds);
+      if (collapsed) ids.add(id); else ids.delete(id);
+      this.replaceValue({ ...this.current, [defaultAccount]: { ...state, collapsedSectionIds: [...ids] } });
+      return this.projectSections();
+    });
+  }
+  reorder(ids: string[]): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      const state = this.current[defaultAccount] ?? shape(null);
+      const order = [...new Set([...ids.map(id => 'custom:' + id), ...state.sectionOrder])];
+      this.replaceValue({ ...this.current, [defaultAccount]: { ...state, sectionOrder: order } });
+      return this.projectSections();
+    });
+  }
+  private validName(name: string) {
+    const value = name.trim();
+    if (!value || value.length > 120) throw new Error('Enter a section name of up to 120 characters.');
+    return value;
+  }
+  create(name: string, hostId = 'local'): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      await this.hydrate();
+      if (!this.snapshots.has(hostId)) throw new Error('Connect this host before creating a section.');
+      await this.request({ hostId, operation: 'replace', deleteSectionIds: [],
+        sections: [{ id: crypto.randomUUID(), name: this.validName(name), appearance: null, threadIds: [] }] });
+      await this.hydrate();
+      return this.projectSections();
+    });
+  }
+  rename(id: string, name: string): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      await this.hydrate();
+      const state = this.current[defaultAccount] ?? shape(null);
+      const section = state.sections.find(section => section.id === id);
+      if (!section) throw new Error('This section no longer exists.');
+      name = this.validName(name);
+      for (const [hostId, nativeId] of Object.entries(section.hostSectionIds ?? {})) {
+        const native = this.snapshots.get(hostId)?.find(section => section.id === nativeId);
+        if (!native) throw new Error('Connect all section hosts before renaming this section.');
+        await this.request({ hostId, operation: 'replace', deleteSectionIds: [], sections: [{ ...native, name }] });
+      }
+      this.replaceValue({ ...this.current, [defaultAccount]: { ...state,
+        sections: state.sections.map(section => section.id === id ? { ...section, name } : section) } });
+      await this.hydrate();
+      return this.projectSections();
+    });
+  }
+  remove(id: string): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      await this.hydrate();
+      const state = this.current[defaultAccount] ?? shape(null);
+      const section = state.sections.find(section => section.id === id);
+      if (!section) throw new Error('This section no longer exists.');
+      for (const [hostId, nativeId] of Object.entries(section.hostSectionIds ?? {})) {
+        if (!this.snapshots.has(hostId)) throw new Error('Connect all section hosts before removing this section.');
+        await this.request({ hostId, operation: 'replace', sections: [], deleteSectionIds: [nativeId] });
+      }
+      this.replaceValue({ ...this.current, [defaultAccount]: { ...state,
+        sections: state.sections.filter(section => section.id !== id),
+        collapsedSectionIds: state.collapsedSectionIds.filter(value => value !== id),
+        sectionOrder: state.sectionOrder.filter(key => key !== 'custom:' + id) } });
+      await this.hydrate();
+      return this.projectSections();
+    });
+  }
+  moveThread(id: string, hostId: string, destination: ProjectSectionDestination, beforeThreadId?: string): Promise<ProjectSection[]> {
+    return this.enqueue(async () => {
+      await this.hydrate();
+      const native = this.snapshots.get(hostId);
+      if (!native) throw new Error('Connect this host before moving a chat.');
+      const state = this.current[defaultAccount] ?? shape(null);
+      const target = destination && 'id' in destination ? state.sections.find(section => section.id === destination.id) : undefined;
+      if (destination && 'id' in destination && !target) throw new Error('This section no longer exists.');
+      const targetId = target ? target.hostSectionIds?.[hostId] ?? target.id : destination ? crypto.randomUUID() : undefined;
+      const desired = native.filter(section => section.threadIds.includes(id) || section.id === targetId)
+        .map(section => ({ ...section, threadIds: section.threadIds.filter(value => value !== id) }));
+      if (targetId) {
+        let section = desired.find(section => section.id === targetId);
+        if (!section) {
+          section = { id: targetId, name: target?.name ?? this.validName((destination as { name: string }).name), appearance: null, threadIds: [] };
+          desired.push(section);
+        }
+        const before = beforeThreadId ? section.threadIds.indexOf(beforeThreadId) : -1;
+        section.threadIds.splice(before < 0 ? section.threadIds.length : before, 0, id);
+      }
+      const result = record(await this.request({ hostId, operation: 'replace', sections: desired, deleteSectionIds: [] }));
+      const mapped = targetId && record(result.sectionIds)[targetId];
+      if (target && typeof mapped === 'string') {
+        this.replaceValue({ ...this.current, [defaultAccount]: { ...state, sections: state.sections.map(section => section.id === target.id
+          ? { ...section, hostSectionIds: { ...section.hostSectionIds, [hostId]: mapped } } : section) } });
+      }
+      await this.hydrate();
+      return this.projectSections();
     });
   }
   moveProject(projectId: string, destination: ProjectSectionDestination): Promise<ProjectSection[]> {

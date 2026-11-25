@@ -8,8 +8,8 @@ test('File frontmatter separates YAML mappings from Markdown with nested and mul
   assert.equal(body, '# Body\n\n---\n');
   assert.equal(metadata?.invalid, false);
   assert.deepEqual(metadata?.fields, [
-    { key: 'title', value: 'A: report' }, { key: 'tags', value: '- one\n- two' },
-    { key: 'draft', value: 'false' }, { key: 'author', value: 'name: Ada' },
+    { key: 'title', value: 'A: report' }, { key: 'tags', value: ['one', 'two'] },
+    { key: 'draft', value: false }, { key: 'author', value: new Map([['name', 'Ada']]) },
     { key: 'summary', value: 'First line\nSecond line\n' },
   ]);
   assert.equal(splitMarkdownFrontmatter('\uFEFF---\r\ntitle: CRLF\r\n...\r\n# Body').body, '# Body');

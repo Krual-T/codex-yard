@@ -1,0 +1,16 @@
+.yard-source-office-editor-controls { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--color-border); font-size: 12px; }
+.yard-source-office-editor-controls button, .yard-source-office-save-error button { min-height: 28px; padding: 3px 8px; border: 1px solid var(--color-border); border-radius: 6px; }
+.yard-source-office-editor-controls button:is(:hover, [aria-pressed="true"]), .yard-source-office-save-error button:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-office-editor-controls button:disabled { opacity: .45; }
+.yard-source-office-editor-controls > span { color: var(--color-text-tertiary); }
+.yard-source-office-save-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; color: var(--color-text-danger); font-size: 12px; }
+.yard-source-word-comments { flex: none; max-height: min(340px, 45vh); overflow: auto; padding: 6px 10px; border-bottom: 1px solid var(--color-border); font-size: 12px; }
+.yard-source-word-comments :is(div, form) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.yard-source-word-comments form { align-items: stretch; margin-top: 6px; }
+.yard-source-word-comments blockquote { flex-basis: 100%; max-height: 100px; overflow: auto; padding: 4px 10px; margin: 0; border-inline-start: 2px solid var(--color-border); white-space: pre-wrap; color: var(--color-text-secondary); }
+.yard-source-word-comments textarea { flex-basis: 100%; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); color: var(--color-text-primary); resize: vertical; }
+.yard-source-word-comments button { min-height: 28px; padding: 3px 8px; border: 1px solid var(--color-border); border-radius: 6px; }
+.yard-source-word-comments button:disabled { opacity: .45; }
+.yard-source-word-comments button:hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-word-comments > :is(span, div > span) { color: var(--color-text-tertiary); }
+.yard-source-document-preview { display: flex; flex-direction: column; }

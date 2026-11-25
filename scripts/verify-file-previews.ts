@@ -15,6 +15,7 @@ import { chromium } from 'playwright-core';
 import type { Browser, FrameLocator, Page } from 'playwright-core';
 import type { Page as RpcPage, TurnSummary } from '../lib/codex-protocol.ts';
 import { createNativeWorkbench } from '../src/native/server.ts';
+import { networkScopeKey } from '../src/workspace/document-network-model.ts';
 
 const root = await mkdtemp('/tmp/yard-file-preview-');
 const codexHome = join(root, 'codex'), dataDir = join(root, 'data'), files = join(root, 'files');
@@ -54,10 +55,19 @@ function pdf() {
 const word = await readFile(join(assets, 'project-brief-e08b85749970.docx'));
 const imageDirectory = join(files, '配图');
 await mkdir(imageDirectory);
+await mkdir(join(files, '文档网络'));
+await Promise.all([
+  writeFile(join(files, '文档网络', 'start.md'), '---\ntags: [knowledge]\n---\n# NETWORK_CLI_START\n\n[Next](./next.md)'),
+  writeFile(join(files, '文档网络', 'next.md'), '# NETWORK_CLI_NEXT\n\n[[start]]'),
+]);
 const imagePath = join(imageDirectory, '图片.svg');
 const image = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="green"/></svg>';
+const htmlImageName = '交互 #1%.html';
+const htmlImage = '<h2 id="embedded-host">LOCAL_HTML_EMBED</h2><button onclick="this.textContent=\'EMBED_CLICK_OK\'">交互验证</button>'
+  + '<script>document.documentElement.dataset.widgetBridge=String(!!window.openai)</script>';
 await Promise.all([
   writeFile(imagePath, image),
+  writeFile(join(imageDirectory, htmlImageName), htmlImage),
   writeFile(join(imageDirectory, '空格 #1%.svg'), image),
   writeFile(join(root, '外部图片.svg'), image),
 ]);
@@ -78,7 +88,8 @@ await Promise.all([
   writeFile(join(files, '说明.md'), '---\ntitle: 文件元数据\ntags: [preview, 中文]\n---\n'
     + '# MARKDOWN_PREVIEW_OK 中文\n\n**加粗正文**\n\nx<sup>2</sup> + y^3^\n\n| 列 | 值 |\n|---|---|\n| 测试 | 42 |\n\n'
     + markdownImages.map(([label, path]) => `![${label}](${path})`).join('\n\n')
-    + '\n\n![引用式图片][fixture-image]\n\n[fixture-image]: ./配图/图片.svg\n'),
+    + '\n\n![引用式图片][fixture-image]\n\n[fixture-image]: ./配图/图片.svg\n'
+    + (sourceWorkspace ? '\n\n![嵌入图解](./配图/' + encodeURIComponent(htmlImageName) + ')\n' : '')),
   writeFile(join(files, '数据.csv'), 'name,value\nCSV_PREVIEW_OK,42\n'),
 ]);
 if (sshFixture) {
@@ -89,13 +100,18 @@ if (sshFixture) {
   await Promise.all([
     writeFile(join(remoteRoot, 'files', '配图', '图片.svg'), remoteImage),
     writeFile(join(remoteRoot, 'files', '配图', '空格 #1%.svg'), remoteImage),
+    writeFile(join(remoteRoot, 'files', '配图', htmlImageName), htmlImage.replace('LOCAL_HTML_EMBED', 'REMOTE_HTML_EMBED')),
     writeFile(join(remoteRoot, '外部图片.svg'), remoteImage),
     writeFile(join(dataDir, 'native-state.json'), JSON.stringify({ globals: { 'remote-connection-auto-connect-by-host-id': { [hostId]: true } } })),
   ]);
 }
 if (process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT) await cp(process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT, join(dataDir, 'configuration-snapshot'), { recursive: true });
 const names = ['Word.docx', '大文档.docx', 'Excel.xlsx', 'PowerPoint.pptx', '文档.pdf', '页面.html', '说明.md', '数据.csv'];
-const answer = '文件预览验收\n\n' + names.map(name => `[${name}](${join(files, name)})`).join('\n\n');
+const nativeCitations = process.argv.includes('--native-citations');
+const answer = '文件预览验收\n\n' + names.map(name => nativeCitations
+  ? ':codex-file-citation{path=' + JSON.stringify(join(files, name)) + ' purpose="output"}'
+  : `[${name}](${join(files, name)})`).join('\n\n') + (nativeCitations ? [2, 1].map(page =>
+    '\n\n:codex-file-citation{path=' + JSON.stringify(join(files, '文档.pdf')) + ' purpose="source" artifact_kind="document" page_number="' + page + '" label="Reference"}').join('') : '');
 const provider = createServer(async (request, response) => {
   for await (const _chunk of request) { /* Consume the scripted fixture request. */ }
   const id = 'preview-response', item = { id: 'preview-message', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer, annotations: [] }] };
@@ -186,22 +202,22 @@ try {
       await frame.getByRole('button', { name: '点击验证' }).click();
       await frame.getByRole('button', { name: 'CLICK_OK' }).waitFor();
       assert.equal(await frame.locator('body').evaluate(() => { try { return !!parent.document; } catch { return false; } }), false);
-      const modes = page.getByRole('group', { name: sourceWorkspace ? '文件显示方式' : 'HTML 显示方式' });
+      const modes = sourceWorkspace ? page.getByRole('region', { name: 'File preview', exact: true }).locator('.yard-file-toolbar') : page.getByRole('group', { name: 'HTML 显示方式' });
       const editor = page.locator(sourceWorkspace ? '.yard-source-file-mode pre' : '[data-pierre-editor-surface]');
       const mode = page.locator(sourceWorkspace ? '.yard-source-file-mode' : '.yard-html-mode');
-      await modes.getByRole('button', { name: '源码', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
       await editor.waitFor();
       const sourceEditor = await editor.elementHandle();
       assert.equal(await mode.filter({ has: page.locator('iframe') }).getAttribute('inert'), '');
-      await modes.getByRole('button', { name: '预览', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
       await frame.getByRole('button', { name: 'CLICK_OK' }).waitFor();
-      await modes.getByRole('button', { name: '源码', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
       assert.ok(await editor.evaluate((editor, previous) => editor === previous, sourceEditor));
       // Rapid reversals must leave exactly one interactive mode and preserve
       // the preview's state. The hidden mode stays out of keyboard navigation.
-      await modes.getByRole('button', { name: '预览', exact: true }).click();
-      await modes.getByRole('button', { name: '源码', exact: true }).click();
-      await modes.getByRole('button', { name: '预览', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
+      await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
       await frame.getByRole('button', { name: 'CLICK_OK' }).waitFor();
       const modeSelector = sourceWorkspace ? '.yard-source-file-mode' : '.yard-html-mode';
       assert.equal(await page.locator(modeSelector + ':not([inert])').count(), 1);
@@ -220,14 +236,25 @@ try {
       checks.push('Markdown renders its heading, bold text and table');
       if (sourceWorkspace) {
         const preview = page.getByRole('region', { name: 'File preview', exact: true });
+        assert.equal(await preview.getByRole('region', { name: 'Metadata', exact: true }).isVisible(), false);
+        await preview.locator('summary').filter({ hasText: '元数据' }).click();
         await preview.getByRole('region', { name: 'Metadata', exact: true }).getByText('文件元数据', { exact: true }).waitFor();
         assert.deepEqual(await preview.locator('sup').allTextContents(), ['2', '3']);
-        const modes = preview.getByRole('group', { name: '文件显示方式', exact: true });
-        await modes.getByRole('button', { name: '源码', exact: true }).click();
+        const modes = preview.locator('.yard-file-toolbar');
+        await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
         await preview.locator('.yard-source-file-text:visible').waitFor();
-        assert.equal(await preview.locator('.yard-source-file-text:visible').textContent(), await readFile(join(files, name), 'utf8'));
-        await modes.getByRole('button', { name: '预览', exact: true }).click();
+        assert.equal((await preview.locator('.yard-source-file-text:visible .yard-source-line-content').allTextContents()).join('').slice(0, -1), await readFile(join(files, name), 'utf8'));
+        await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
         checks.push('Markdown metadata and superscripts render through the real CLI; source retains original YAML');
+        const embedded = preview.frameLocator('iframe[title="嵌入图解"]');
+        await embedded.getByRole('heading', { name: sshFixture ? 'REMOTE_HTML_EMBED' : 'LOCAL_HTML_EMBED', exact: true }).waitFor();
+        assert.equal(await embedded.locator('html').getAttribute('data-widget-bridge'), 'true');
+        await embedded.getByRole('button', { name: '交互验证', exact: true }).click();
+        await embedded.getByRole('button', { name: 'EMBED_CLICK_OK', exact: true }).waitFor();
+        await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
+        await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
+        await embedded.getByRole('button', { name: 'EMBED_CLICK_OK', exact: true }).waitFor();
+        checks.push('Markdown HTML embeds resolve encoded relative paths on the selected host, expose the visualization bridge and retain controls across source switches');
       }
       report.markdownRoute = page.url();
       for (const label of [...markdownImages.map(([label]) => label), '引用式图片']) {
@@ -252,9 +279,20 @@ try {
       }
       checks.push('PDF renders pages and selectable text; page navigation and zoom work');
     } else if (name.endsWith('.csv')) {
-      await page.locator(sourceWorkspace ? '.yard-source-file-text' : '[data-pierre-editor-surface]').waitFor();
-      await page.getByText('CSV_PREVIEW_OK', { exact: false }).waitFor();
-      checks.push('CSV renders its source text');
+      if (sourceWorkspace) {
+        const formula = page.getByRole('textbox', { name: 'Formula bar', exact: true });
+        await formula.waitFor();
+        assert.equal(await formula.inputValue(), 'name');
+        await page.waitForFunction(() => [...document.querySelectorAll('canvas')].some(canvas => canvas.width > 200 && canvas.height > 100));
+        const download = await page.getByRole('link', { name: 'Download file', exact: true }).getAttribute('href');
+        assert.ok(download);
+        assert.equal(await (await page.request.get(new URL(download, page.url()).href)).text(), await readFile(join(files, name), 'utf8'));
+        checks.push('CSV renders in the native spreadsheet with the first cell selected and its original data available');
+      } else {
+        await page.locator('[data-pierre-editor-surface]').waitFor();
+        await page.getByText('CSV_PREVIEW_OK', { exact: false }).waitFor();
+        checks.push('CSV renders its source text');
+      }
     } else {
       if (name.endsWith('.pptx')) {
         const contents = page.getByRole('button', { name: 'Show table of contents', exact: true });
@@ -271,6 +309,42 @@ try {
     await writeFile(join(output, `${index + 1}.txt`), await page.locator('body').ariaSnapshot());
     console.log(checks.at(-1));
     await openChat();
+  }
+  if (nativeCitations && sourceWorkspace) {
+    for (const number of [2, 1]) {
+      await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('button', { name: `文档.pdf (page ${number})`, exact: true }).click();
+      await page.getByText(number === 2 ? 'PDF_PAGE_2_OK' : 'PDF_PREVIEW_OK', { exact: true }).waitFor();
+      if (process.argv.includes('--narrow')) await page.getByRole('button', { name: 'Close right sidebar', exact: true }).click();
+    }
+    checks.push('Native document citations navigate directly between pages of the same open PDF');
+  }
+  if (sourceWorkspace) {
+    const openNetwork = async () => {
+      await openChat();
+      const openPanel = page!.getByRole('button', { name: 'Open right sidebar', exact: true });
+      if (await openPanel.count()) await openPanel.click();
+      await page!.getByRole('button', { name: 'New tab', exact: true }).last().click();
+      await page!.locator('.yard-new-tab-card').filter({ hasText: /^Files$/ }).click();
+      await page!.getByRole('button', { name: '文档网络', exact: true }).click();
+    };
+    await openNetwork();
+    const network = page.getByRole('region', { name: '文档网络', exact: true });
+    const picker = network.getByRole('form', { name: '选择文档范围', exact: true });
+    await picker.getByRole('list', { name: '选择文档文件夹', exact: true }).getByRole('button', { name: '文档网络', exact: true }).click();
+    await picker.getByRole('button', { name: '打开文档网络', exact: true }).click();
+    const graph = network.getByRole('group', { name: '文档关系图', exact: true });
+    await graph.locator('canvas[data-layout="ready"][data-nodes="2"]').waitFor();
+    await network.getByRole('button', { name: '图谱设置', exact: true }).click();
+    await network.locator('.yard-source-network-documents').getByRole('button', { name: /^NETWORK_CLI_START/ }).click();
+    await network.getByRole('region', { name: '选中文档', exact: true }).getByRole('heading', { name: '出链 1', exact: true }).waitFor();
+    await network.getByRole('region', { name: '选中文档', exact: true }).getByRole('button', { name: '打开文档', exact: true }).click();
+    await page.getByRole('heading', { name: 'NETWORK_CLI_START', exact: true }).waitFor();
+    await openNetwork();
+    await network.getByText('已记住', { exact: true }).waitFor();
+    await graph.locator('canvas[data-layout="ready"][data-nodes="2"]').waitFor();
+    assert.equal(JSON.parse(await readFile(join(dataDir, 'native-state.json'), 'utf8')).settings[networkScopeKey(hostId, files)], '文档网络');
+    await page.screenshot({ path: join(output, 'document-network.png') });
+    checks.push('Document network reads Markdown and double links through the selected real CLI host, opens originals and restores its saved folder');
   }
   assert.deepEqual(errors, []);
   const download = await fetch(app.url + '/api/files/download?' + new URLSearchParams({ path: join(files, '大文档.docx') }));

@@ -22,7 +22,8 @@ await writeFile(join(dataDir, 'projects.json'), JSON.stringify([{ name: 'Read st
 let releaseActive!: () => void;
 const activeGate = new Promise<void>(resolve => { releaseActive = resolve; });
 const { server: provider, port } = await createCliResponsesFixture(body => body.includes('WAIT_FOR_READ_STATE_TEST')
-  ? { text: 'Active final answer', wait: activeGate } : { text: 'Read state fixture answer' });
+  ? { text: 'Active final answer', wait: activeGate } : { text: body.includes('SUBSCRIPTION_SURVIVOR')
+    ? 'Second client kept its subscription' : 'Read state fixture answer' });
 await writeFile(join(codexHome, 'config.toml'), `model = "gpt-5.2-codex"
 model_provider = "fixture"
 approval_policy = "never"
@@ -106,6 +107,10 @@ try {
     join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-timer-throttling'] });
   const pages: Page[] = [];
+  const requests: { client: number; method: string; threadId: unknown }[] = [];
+  const pending = [new Set<string>(), new Set<string>()];
+  const unsubscribeIds = new Map<string, unknown>();
+  const unsubscribeResponses: { client: number; threadId: unknown; status: unknown; error: unknown }[] = [];
   for (let i = 0; i < 2; i++) {
     const context: BrowserContext = await browser.newContext({ viewport: { width: i ? 800 : 1440, height: 900 } });
     await context.addInitScript(({ id }) => {
@@ -117,6 +122,28 @@ try {
       }
     }, { id: ids[2] });
     const page: Page = await context.newPage();
+    if (source) await page.clock.install();
+    page.on('websocket', socket => {
+      socket.on('framesent', frame => {
+        const request = record(record(JSON.parse(String(frame.payload))).request);
+        if (typeof request.method !== 'string') return;
+        requests.push({ client: i, method: request.method, threadId: record(request.params).threadId });
+        pending[i].add(String(request.id));
+        if (request.method === 'thread/unsubscribe') unsubscribeIds.set(i + ':' + request.id, record(request.params).threadId);
+      });
+      socket.on('framereceived', frame => {
+        const message = record(JSON.parse(String(frame.payload)));
+        if (message.type === 'mcp-response') {
+          const reply = record(message.message), key = i + ':' + reply.id;
+          pending[i].delete(String(reply.id));
+          if (unsubscribeIds.has(key)) {
+            unsubscribeResponses.push({ client: i, threadId: unsubscribeIds.get(key), status: record(reply.result).status, error: reply.error });
+            unsubscribeIds.delete(key);
+          }
+        }
+      });
+      socket.on('close', () => pending[i].clear());
+    });
     await page.addLocatorHandler(page.getByRole('button', { name: /^(Continue with current model|继续使用当前模型)$/ }), async button => { await button.click(); });
     page.on('pageerror', error => errors.push(error.message));
     pages.push(page);
@@ -139,13 +166,13 @@ try {
   checks.push('Initial and full sidebars show unread, active, then latest read; stale browser markers are removed in desktop and tablet contexts');
   if (source) {
     await pages[0].bringToFront();
-    const active = pages[0].locator('#app-shell-sidebar [data-app-action-sidebar-thread-row]').filter({ hasText: names[1] }).first();
-    await active.click();
+    const active = pages[0].locator('#app-shell-sidebar [data-app-action-sidebar-thread-row]').filter({ hasText: names[1] });
+    await active.first().click();
     await pages[0].getByRole('button', { name: 'Stop generating', exact: true }).waitFor();
-    await active.getByRole('status', { name: 'Working' }).waitFor();
+    await active.getByRole('status', { name: 'Working' }).first().waitFor();
     await pages[0].reload();
     await pages[0].getByRole('button', { name: 'Stop generating', exact: true }).waitFor();
-    await active.getByRole('status', { name: 'Working' }).waitFor();
+    await active.getByRole('status', { name: 'Working' }).first().waitFor();
     checks.push('Opening and reloading an active backend conversation preserves its running circle');
   }
   await pages[0].bringToFront();
@@ -180,6 +207,45 @@ try {
   await Promise.all(pages.map(page => waitBrowserReceipt(page, ids[0], false)));
   await Promise.all(pages.map(page => waitFirstRow(page, names[1])));
   checks.push('A separate backend client marks the thread read; both browsers update and reorder without reloading');
+  if (source) {
+    const row = (page: Page, id: string) => page.locator(`[data-app-action-sidebar-thread-id="local:${id}"]`).first();
+    await row(pages[0], ids[1]).click();
+    await pages[0].getByRole('button', { name: 'Stop generating', exact: true }).waitFor();
+    for (const page of pages) {
+      await row(page, ids[0]).click();
+      await page.getByText('Read state fixture answer', { exact: true }).first().waitFor();
+    }
+    await row(pages[0], ids[2]).click();
+    await pages[0].getByText('Read state fixture answer', { exact: true }).waitFor();
+    for (let i = 0; pending[0].size; i++) {
+      assert.ok(i < 100, 'Browser requests did not settle before advancing the idle clock');
+      await delay(50);
+    }
+    const unsubscribed = (id: string, client = 0) => requests.filter(request =>
+      request.client === client && request.method === 'thread/unsubscribe' && request.threadId === id).length;
+    await pages[0].clock.fastForward(3 * 60 * 60 * 1000 + 1);
+    for (let i = 0; !unsubscribeResponses.some(reply => reply.client === 0 && reply.threadId === ids[0]); i++) {
+      assert.ok(i < 100, 'The real CLI did not confirm the idle unsubscribe');
+      await delay(50);
+    }
+    assert.equal(unsubscribed(ids[0]), 1);
+    assert.equal(unsubscribeResponses.find(reply => reply.client === 0 && reply.threadId === ids[0])?.status, 'unsubscribed');
+    assert.equal(unsubscribed(ids[1]), 0, 'background active work remains subscribed');
+    assert.equal(unsubscribed(ids[2]), 0, 'the visible conversation remains subscribed');
+    assert.equal(unsubscribed(ids[0], 1), 0, 'the second client keeps its own subscription');
+    await app.control.request('turn/start', { threadId: ids[0], input: [
+      { type: 'text', text: 'SUBSCRIPTION_SURVIVOR', text_elements: [] },
+    ] }, { mutating: true });
+    await pages[1].getByText('Second client kept its subscription', { exact: true }).waitFor();
+    const resumes = requests.filter(request => request.client === 0 && request.method === 'thread/resume' && request.threadId === ids[0]).length;
+    await row(pages[0], ids[0]).click();
+    await pages[0].getByText('Second client kept its subscription', { exact: true }).waitFor();
+    assert.equal(requests.filter(request => request.client === 0 && request.method === 'thread/resume' && request.threadId === ids[0]).length, resumes + 1);
+    assert.equal(requests.filter(request => request.method === 'turn/interrupt').length, 0);
+    report.subscriptionRequests = requests.filter(request => ['thread/resume', 'thread/unsubscribe'].includes(request.method));
+    report.unsubscribeResponses = unsubscribeResponses;
+    checks.push('Three-hour expiry unsubscribes only the idle client; active work and the visible chat stay subscribed, a second client receives a new live answer, and reopening resumes normally.');
+  }
   releaseActive();
   await waitBrowserReceipt(pages[0], ids[1], true);
   if (!source) await pages[0].waitForFunction(id => (window as unknown as { workbenchThreadReadState: { priority(key: string): number } })

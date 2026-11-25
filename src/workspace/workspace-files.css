@@ -1,0 +1,38 @@
+.yard-file-browser, .yard-file-browser-view, .yard-file-browser-panes, .yard-file-browser-document, .yard-file-network { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.yard-file-browser { position: relative; overflow: hidden; flex-direction: column; }
+.yard-file-browser-view { position: relative; flex-direction: column; padding-top: 48px; }
+.yard-file-browser-view .yard-file-toolbar { position: absolute; inset: 0 0 auto; height: 48px; }
+.yard-file-browser-document, .yard-file-network { flex-direction: column; }
+.yard-file-browser [hidden] { display: none; }
+.yard-file-toolbar { display: flex; align-items: center; flex: none; min-width: 0; min-height: 48px; padding: 8px; gap: 4px; font-size: 13px; font-weight: 400; }
+.yard-file-toolbar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yard-file-toolbar > button, .yard-file-toolbar > a { display: grid; flex: none; place-items: center; min-width: 32px; height: 32px; padding-inline: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-full, 999px); box-shadow: var(--shadow-sm); color: var(--color-text-primary); white-space: nowrap; }
+.yard-file-toolbar > :is(button, a):not(._selected_1465y_2):hover { background: var(--color-background-primary-ghost-hover); }
+.yard-file-toolbar > ._selected_1465y_2 { border-color: transparent; color: var(--viewer-selected-dark-text, var(--color-text-info)); background-color: color-mix(in srgb, var(--color-surface) 90%, var(--color-chart-blue)); }
+.yard-file-toolbar > ._selected_1465y_2:hover { background-color: color-mix(in srgb, var(--color-surface) 85%, var(--color-chart-blue)); }
+.yard-file-toolbar > :is(button, a):focus-visible, .yard-file-tree-pane form:focus-within { outline: 2px solid var(--color-ring); outline-offset: -2px; }
+.yard-file-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--color-text-tertiary); font-size: 13px; }
+.yard-file-tree-pane { position: relative; display: flex; flex: none; flex-direction: column; min-width: 0; min-height: 0; width: var(--yard-file-tree-width, 240px); max-width: 60%; border-left: 1px solid var(--color-border); background: var(--color-surface); }
+.yard-file-tree-pane > form { display: flex; align-items: center; flex: none; min-width: 0; height: 28px; gap: 4px; margin: 8px 4px 1px; padding: 3px 6px; border: 1px solid var(--color-border); border-radius: 8px; font-size: 13px; font-weight: 400; color: var(--color-text-secondary); }
+.yard-file-tree-pane > form > svg { flex: none; }
+.yard-file-tree-pane input { min-width: 0; width: 100%; outline: none; }
+.yard-file-tree-pane > p, .yard-file-tree-surface > p { padding: 4px 8px; font-size: 13px; color: var(--color-text-secondary); }
+.yard-file-tree-surface, .yard-native-file-tree { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.yard-file-tree-surface { padding-inline: 4px; }
+.yard-native-file-tree > file-tree-container { flex: 1; min-height: 0; width: 100%; }
+.yard-file-tree-splitter { position: absolute; z-index: 2; inset-block: 0; left: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.yard-file-tree-splitter:is(:hover, :focus-visible) { background: var(--color-border); outline: none; }
+.yard-file-tree-backdrop { position: absolute; inset: 48px 0 0; z-index: 2; background: rgb(0 0 0 / .15); }
+.yard-file-browser[data-narrow="true"][data-open-file="true"] .yard-file-tree-pane { position: absolute; inset: 48px 0 0 auto; z-index: 3; width: min(320px, 90%); max-width: 100%; box-shadow: var(--shadow-lg); }
+.yard-file-browser[data-narrow="true"][data-open-file="false"] .yard-file-tree-pane { width: 100%; max-width: 100%; border-left: 0; }
+.yard-file-browser[data-narrow="true"][data-open-file="false"] .yard-file-browser-document { display: none; }
+.yard-file-path { display: flex; flex: 1; flex-direction: row-reverse; align-items: center; min-width: 0; height: 32px; overflow: auto; padding-inline: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-full, 999px); box-shadow: var(--shadow-sm); scrollbar-width: none; }
+.yard-file-path ol { display: flex; flex: 1; align-items: center; gap: 4px; width: max-content; }
+.yard-file-path li { display: flex; flex: none; align-items: center; gap: 4px; color: var(--color-text-secondary); }
+.yard-file-path button { white-space: nowrap; }
+.yard-file-path button[aria-current] { font-weight: 500; color: var(--color-text-primary); }
+.yard-file-path button:hover { color: var(--color-text-primary); }
+.yard-file-path svg { flex: none; color: var(--color-text-tertiary); }
+.yard-file-path-picker { position: fixed; margin: 0; padding: 8px 0; width: min(320px, calc(100vw - 16px)); height: min(320px, calc(100dvh - 32px)); border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface-elevated-secondary); color: var(--color-text-primary); box-shadow: var(--shadow-lg); }
+.yard-file-path-picker:popover-open { display: flex; flex-direction: column; }
+.yard-file-path-picker:focus { outline: none; }

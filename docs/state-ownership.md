@@ -29,6 +29,7 @@ React 侧栏按已有排序保留项目的前 5 条、Recents 的前 20 条，�
 | 远端摘要 | `thread/list/read` 与通知；原 cloud 分支改页面内存，移除旧动态持久键 | Yard SSH 原本走主机 RPC；不会用历史摘要中的旧未读字段覆盖 receipt |
 | 有效权限与推导默认值 | 已有会话采用后端 settings；config-derived、heartbeat 投影转内存 | 创建前显式权限选择、最近模型与 picker 显示偏好 |
 | 工作区／输出路径 | 项目根目录由后端项目恢复；已知线程中与后端 cwd 相同的 hints／输出路径不再持久保存 | 创建前位置和 projectless 输出意图；显式不同的输出目录仍有独立意义 |
+| 文档网络范围 | Yard 现有 `settings` 按主机与项目根目录保存相对文件夹；首次选择默认勾选记住，可临时覆盖或清除 | `document-network-scope:` 动态键只保存范围；原文留在项目，关系和统计按需生成于页面内存，不增加文档数据库或项目配置文件 |
 | MCP 工具目录 | live `mcp-global-entrypoints-v2` 改内存；清理五个仅出现在固定快照退出清单的退休目录族 | 后端插件／MCP 配置仍由原生接口负责；不增设插件数据库 |
 | Statsig 遗留缓存 | IndexedDB 接收旧 localStorage 缓存后删除旧键，验证迁移确认再清理 | 外部配置缓存与 stable ID／session 身份；其权威源属于功能配置服务 |
 

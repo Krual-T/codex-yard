@@ -77,6 +77,8 @@ try {
     for (const index of [6, 7, 8, 9, 10, 11, 12, 16, 18, 19]) assert.equal(await page.locator(selector(ids[index])).count(), 1);
     assert.equal(await page.locator(selector(ids[18])).getByText('Awaiting approval').count(), 1);
     assert.equal(await page.locator(selector(ids[19])).getByText('Needs input').count(), 1);
+    for (const index of [18, 19]) assert.equal(await page.locator(selector(ids[index])).getByRole('status', { name: 'Working', exact: true }).count(), 0,
+      'blocking approval and input waits must not display a Working spinner');
     assert.equal(await page.locator(selector(ids[45])).count(), 0);
     assert.equal(await page.locator(selector(ids[46])).count(), 0);
   }
@@ -85,14 +87,14 @@ try {
   checks.push('Two pages retain more than five active/unread/waiting chats after manual ordering; current read chat remains selected.');
   const project = page.getByRole('button', { name: 'Visibility project', exact: true });
   await project.click();
-  assert.match(await project.getAttribute('aria-description') ?? '', /9 working.*2 need attention.*1 unread/);
+  assert.match(await project.getAttribute('aria-description') ?? '', /7 working.*2 need attention.*1 unread/);
   assert.equal(await projectRows(page).count(), 0);
   await page.screenshot({ path: join(output, 'collapsed-project.png') });
   await project.focus(); await page.keyboard.press('Enter');
   await page.locator(selector(ids[25])).waitFor();
   const parent = page.getByRole('button', { name: 'Projects', exact: true });
   await parent.click();
-  assert.match(await parent.getAttribute('aria-description') ?? '', /9 working/);
+  assert.match(await parent.getAttribute('aria-description') ?? '', /7 working/);
   await parent.click();
   checks.push('Project and parent collapse respect the user action and expose activity counts; keyboard reopening retains selection.');
 

@@ -3,6 +3,8 @@ import { supportsAttachedThreads } from '../../lib/codex-protocol.ts';
 import { record } from './protocol.ts';
 import type { HostMessage, ObjectValue } from './protocol.ts';
 
+export const savedSidechatInstructions = 'This side chat is saved under its parent chat. Closing its panel preserves its history and any running task. You may rename this side conversation with the available set_thread_title tool. Use a title the user specifies; otherwise, once this side conversation\'s topic is clear, use one marker, one ordinary space, and a short task statement, following the user\'s marker and language conventions. Side chats omit the separate project field and field separator. The parent main chat keeps its own title format. Omit threadId so the tool targets this side conversation. Update an automatically chosen title when the topic materially changes.';
+
 export interface SidechatBranch {
   children: readonly ThreadSummary[];
   parentId: string | null;

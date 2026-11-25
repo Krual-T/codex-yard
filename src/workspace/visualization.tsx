@@ -13,7 +13,7 @@ function loadKit() {
   return kit ??= import(webRendererPrefix + '/assets/visualization-sandbox-html-40e5bd259ff9.js') as Promise<HtmlKit>;
 }
 
-export function Visualization({ path, wide }: { path: string; wide: boolean }) {
+export function Visualization({ path, wide, title }: { path: string; wide: boolean; title?: string }) {
   const workspace = useContext(WorkspaceOutputLinks);
   const hostId = workspace?.hostId ?? 'local', threadId = workspace?.threadId;
   const stateKey = 'yard:visualization:' + JSON.stringify([hostId, threadId, path]);
@@ -95,9 +95,9 @@ export function Visualization({ path, wide }: { path: string; wide: boolean }) {
     },
     notifyEnvironmentError() { setFailed(true); },
   };
-  return <section className="yard-source-visualization" aria-label="Interactive visualization">
+  return <section className="yard-source-visualization" aria-label={title || 'Interactive visualization'}>
     <dialog ref={surface} open className="yard-source-visualization-dialog" role={expanded ? 'dialog' : 'group'}
-      aria-label="Visualization" data-expanded={expanded} onCancel={event => { event.preventDefault(); display(false); }}>
+      aria-label={title || 'Visualization'} data-expanded={expanded} onCancel={event => { event.preventDefault(); display(false); }}>
       <div className="yard-source-visualization-bar">
         <button type="button" aria-label={expanded ? 'Close visualization preview' : 'Expand visualization'}
           title={expanded ? 'Close visualization preview' : 'Expand visualization'} onClick={() => display(!expanded)}>
@@ -106,7 +106,7 @@ export function Visualization({ path, wide }: { path: string; wide: boolean }) {
       </div>
       {failed ? <p role="alert">An error occurred inside the visualization</p> : html ?
         <div data-visualization-thread-frame={stateKey} className="yard-source-visualization-frame" style={{ height: expanded ? '100%' : height }}>
-          <VisualizationFrame html={html} title="Interactive visualization" methods={methods}
+          <VisualizationFrame html={html} title={title || 'Interactive visualization'} methods={methods}
             globals={{ widgetState, displayMode: expanded ? 'fullscreen' : 'inline' }} onError={() => setFailed(true)} />
         </div> : <p role="status">Loading visualization…</p>}
     </dialog>

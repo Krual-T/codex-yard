@@ -2,18 +2,25 @@ import { decodeHTML } from 'entities';
 import { CodeXml, WrapText } from 'lucide-react';
 import type { Token, Tokens } from 'marked';
 import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { rendererAssets } from '../native/renderer-assets.ts';
 import { MessageCopy } from './message-copy.tsx';
-import { workspaceOutputFromLink, type OutputFile } from './output-types.ts';
+import { fileFromLink, type OutputFile } from './output-types.ts';
+import type { MessageDirective } from './message-directives.ts';
+import { messageLinkTarget } from './message-link-target.ts';
+import { NativeMessageDirective, NativeOutputCards, SpecialMessageLink } from './message-native-content.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import './message-links.css';
 import type { EditableImage } from './image-edit-model.ts';
 import { HtmlCodePreview, MathFormula, MermaidDiagram } from './markdown-rich-content.tsx';
 import { Visualization } from './visualization.tsx';
+import { ImagePreview } from './conversation-images.tsx';
 
 export const WorkspaceOutputLinks = createContext<{ cwd: string; hostId?: string; threadId?: string; open(file: OutputFile): void; openPage?(url: string): void;
+  appendPrompt?(text: string): void;
   openImages?(images: readonly EditableImage[], selectedId: string): void } | null>(null);
 const StreamingMarkdown = createContext(false);
+const MarkdownLinkContent = createContext(false);
 
 const languages: Record<string, string> = { sh: 'Bash', bash: 'Bash', shell: 'Bash', ts: 'TypeScript', typescript: 'TypeScript',
   js: 'JavaScript', javascript: 'JavaScript', py: 'Python', python: 'Python', json: 'JSON', css: 'CSS', html: 'HTML' };
@@ -106,9 +113,11 @@ function markup(tokens: Token[]): ReactNode {
 
 function MessageLink({ token }: { token: Tokens.Link }) {
   const workspace = useContext(WorkspaceOutputLinks);
-  const href = externalLink(token.href);
-  const file = !href && workspace?.cwd && workspaceOutputFromLink(token.href, workspace.cwd);
-  const text = markup(token.tokens);
+  const special = messageLinkTarget(token.href, token.text);
+  const href = special?.kind === 'external' ? special.href : externalLink(token.href);
+  const file = !href && fileFromLink(token.href, workspace?.cwd ?? '');
+  const text = <MarkdownLinkContent value>{markup(token.tokens)}</MarkdownLinkContent>;
+  if (special && special.kind !== 'external') return <SpecialMessageLink href={token.href} label={token.text}>{text}</SpecialMessageLink>;
   const mention = (image?: boolean) => <span className="_Mention_a4hbb_2" data-appearance="inline-mention"
     data-font-weight="medium" data-layout="inline-flow" data-tone="accent" data-underline-on-hover="">
     {image !== undefined && <span className="_IconContainer_a4hbb_2 _SlotSizedIconContainer_a4hbb_2">
@@ -134,10 +143,24 @@ function MessageLink({ token }: { token: Tokens.Link }) {
   return <span>{text}</span>;
 }
 
+function MessageParagraph({ tokens }: { tokens: Token[] }) {
+  const workspace = useContext(WorkspaceOutputLinks);
+  // Frames and native cards need their own block, including images embedded in prose.
+  const blocks: ReactNode[] = [], pending: Token[] = [];
+  const flush = () => { if (pending.length) blocks.push(<p key={blocks.length} className="_Paragraph_1fgd0_2" dir="auto">{markup(pending.splice(0))}</p>); };
+  for (const item of tokens) {
+    const htmlImage = item.type === 'image' && fileFromLink((item as Tokens.Image).href, workspace?.cwd ?? '')?.preview === 'html';
+    if (htmlImage || item.type === 'message-directive' && ['artifact-template', 'task-stub', 'github-details', 'codex-inline-vis'].includes((item as MessageDirective).name)) {
+      flush(); blocks.push(<Fragment key={blocks.length}>{renderToken(item)}</Fragment>);
+    } else pending.push(item);
+  }
+  flush(); return <>{blocks}</>;
+}
+
 function renderToken(token: Token): ReactNode {
   switch (token.type) {
-    case 'space': return null;
-    case 'paragraph': return <p className="_Paragraph_1fgd0_2" dir="auto">{markup((token as Tokens.Paragraph).tokens)}</p>;
+    case 'space': case 'def': return null;
+    case 'paragraph': return <MessageParagraph tokens={(token as Tokens.Paragraph).tokens} />;
     case 'heading': {
       const heading = token as Tokens.Heading;
       return createElement('h' + heading.depth, { dir: 'auto', className: '_Heading_1fgd0_2' }, markup(heading.tokens));
@@ -151,6 +174,7 @@ function renderToken(token: Token): ReactNode {
     case 'em': return <em>{markup((token as Tokens.Em).tokens)}</em>;
     case 'del': return <del>{markup((token as Tokens.Del).tokens)}</del>;
     case 'sup': return <sup>{markup(token.tokens as Token[])}</sup>;
+    case 'message-directive': return <NativeMessageDirective token={token as MessageDirective}>{token.tokens ? markup(token.tokens as Token[]) : undefined}</NativeMessageDirective>;
     case 'codespan': return <code className="_InlineCode_1fgd0_2">{(token as Tokens.Codespan).text}</code>;
     case 'code': return <CodeBlock token={token as Tokens.Code} />;
     case 'br': return <br />;
@@ -191,23 +215,41 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, lex, stream
   text: string; lex(text: string): Token[]; streaming: boolean;
 }) {
   const tokens = useMemo(() => lex(text), [lex, text]);
-  return <StreamingMarkdown value={streaming}>{markup(tokens)}</StreamingMarkdown>;
+  return <StreamingMarkdown value={streaming}>{markup(tokens)}<NativeOutputCards tokens={tokens} /></StreamingMarkdown>;
 });
 
 function MarkdownImage({ token }: { token: Tokens.Image }) {
   const workspace = useContext(WorkspaceOutputLinks);
+  const linked = useContext(MarkdownLinkContent);
   const [failed, setFailed] = useState<string>();
+  const [preview, setPreview] = useState(false);
   const alt = decodeHTML(token.text);
+  const file = fileFromLink(token.href, workspace?.cwd ?? '');
+  if (file?.preview === 'html') return linked ? <span>{alt}</span> :
+    <Visualization key={file.path} path={file.path} wide={false} title={alt || token.title || undefined} />;
   let src: string | undefined;
+  let name = 'image';
   try {
     const base = workspace?.cwd.startsWith('/') ? new URL('file://' + workspace.cwd.replace(/\/+$/, '').split('/').map(encodeURIComponent).join('/') + '/') : undefined;
     const url = new URL(token.href.startsWith('sandbox:/') ? token.href.slice(8) : token.href, base);
+    name = url.pathname.split('/').at(-1) || 'image';
+    try { name = decodeURIComponent(name); } catch { /* Keep a literal URL filename. */ }
     if (url.protocol === 'https:' || url.protocol === 'http:') src = url.href;
     else if (url.protocol === 'file:' && !url.host && !/%2f|%5c/i.test(url.pathname)) {
       const path = decodeURIComponent(url.pathname);
       if (!/[\x00-\x1f\\]/.test(path)) src = '/api/files/content?' + new URLSearchParams({ path, hostId: workspace?.hostId ?? 'local' });
     }
   } catch { /* Incomplete or unsupported image URLs remain readable. */ }
-  return !src || failed === src ? <span>{alt}</span> : <img className="yard-source-markdown-image" src={src} alt={alt}
-    title={token.title ?? undefined} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />;
+  if (!src || failed === src) return <span>{alt}</span>;
+  const image = <img className="yard-source-markdown-image" src={src} alt={alt} title={token.title ?? undefined}
+    loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />;
+  if (linked) return image;
+  return <>
+    <button type="button" className="yard-source-markdown-image-button" aria-label={alt || 'Image preview'}
+      onClick={event => { event.stopPropagation(); setPreview(true); }}>
+      {image}
+    </button>
+    {preview && createPortal(<ImagePreview image={{ url: src, name }} hostId={workspace?.hostId ?? 'local'}
+      label={alt || 'Image preview'} close={() => setPreview(false)} />, document.body)}
+  </>;
 }

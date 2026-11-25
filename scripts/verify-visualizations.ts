@@ -32,6 +32,11 @@ try {
   if (process.env.AGENTS_TEST_MASKED_APP) { assert.deepEqual(await readdir(process.env.AGENTS_TEST_MASKED_APP), []); report.desktopInstallationUnavailable = true; }
   const threadId = '00000000-0000-4000-8000-000000000176';
   const path = join(root, 'interactive.html');
+  await mkdir(join(root, 'notes'));
+  const markdown = '# Embedded report\n\nBefore the diagram ![Report diagram](../interactive.html) after the diagram.\n\n'
+    + '![Reference diagram][diagram]\n\n[diagram]: ../interactive.html\n\n'
+    + '`![Literal diagram](../interactive.html)`';
+  await writeFile(join(root, 'notes', 'report.md'), markdown);
   await writeFile(path, `<div id="verification-visualization" class="card">
 <h2>交互可视化验收</h2><label for="amount">数量</label>
 <input id="amount" type="range" min="1" max="10" value="2"><output id="total">20</output>
@@ -49,9 +54,10 @@ root.querySelector('#follow-up').addEventListener('click',()=>window.openai.send
   fake.handlers.set('initialize', () => ({ userAgent: 'codex-tui/0.163.0 (Linux)' }));
   fake.handlers.set('account/gatewayOAuth/read', () => ({ providerId: 'fixture', providerName: 'Fixture', required: false, status: null, error: null }));
   fake.handlers.set('thread/resume', params => ({ ...fake.defaultResult('thread/resume', params), turnsBackwardsCursor: '0', itemsBackwardsCursor: '0' }));
-  fake.handlers.set('fs/getMetadata', params => fileDaemonFixture()('fs/getMetadata', params));
+  const files = fileDaemonFixture();
+  for (const method of ['fs/getMetadata', 'fs/readFile', 'fs/readDirectory']) fake.handlers.set(method, params => files(method, params));
   fake.threads.set(threadId, fixtureThread(threadId, root, { name: '交互可视化验收',
-    turns: [fixtureTurn('visualization-turn', [agentItem('visualization-answer', '可视化开始\n\nvisualize' + JSON.stringify({ path, mode: 'wide' }) + '\n\n可视化结束')])] }));
+    turns: [fixtureTurn('visualization-turn', [agentItem('visualization-answer', '可视化开始\n\nvisualize' + JSON.stringify({ path, mode: 'wide' }) + '\n\n可视化结束\n\n[Open embedded report](./notes/report.md)')])] }));
   const dataDir = join(root, 'data');
   if (process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT) await cp(process.env.AGENTS_TEST_CONFIGURATION_SNAPSHOT, join(dataDir, 'configuration-snapshot'), { recursive: true });
   app = await createNativeWorkbench({ port: 0, dataDir, workspace: root, socketPath: fake.socketPath, codexHome: join(root, 'codex'), sourceWorkspace,
@@ -123,6 +129,64 @@ root.querySelector('#follow-up').addEventListener('click',()=>window.openai.send
     await page.keyboard.press('Escape');
     await frame.locator('#total').filter({ hasText: '80' }).waitFor();
     checks.push('Dark appearance and the latest widget state survive expansion');
+    await page.getByRole('button', { name: 'Open embedded report', exact: true }).click();
+    const preview = page.getByRole('region', { name: 'File preview', exact: true });
+    await preview.getByRole('heading', { name: 'Embedded report', exact: true }).waitFor();
+    const embedded = preview.frameLocator('iframe[title="Report diagram"]');
+    await embedded.getByRole('heading', { name: '交互可视化验收' }).waitFor();
+    await embedded.locator('#total').filter({ hasText: '80' }).waitFor();
+    await preview.frameLocator('iframe[title="Reference diagram"]').getByRole('heading', { name: '交互可视化验收' }).waitFor();
+    assert.equal(await preview.locator('p .yard-source-visualization').count(), 0);
+    assert.equal((await preview.innerText()).includes('[diagram]:'), false);
+    await preview.locator('code').getByText('![Literal diagram](../interactive.html)', { exact: true }).waitFor();
+    checks.push('Markdown image and reference syntax embed HTML from the document directory, split paragraphs around frames, and leave code literal');
+    await embedded.getByRole('button', { name: '增加', exact: true }).click();
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    const modes = preview.locator('.yard-file-toolbar');
+    await modes.getByRole('button', { name: 'View source', exact: true }).click();
+    await preview.locator('.yard-source-file-text:visible').waitFor();
+    assert.equal((await preview.locator('.yard-source-file-text:visible .yard-source-line-content').allTextContents()).join('').replace(/\n$/, ''), markdown);
+    await modes.getByRole('button', { name: 'View preview', exact: true }).click();
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    await preview.getByRole('region', { name: 'Report diagram', exact: true }).getByRole('button', { name: 'Expand visualization', exact: true }).click();
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    await page.keyboard.press('Escape');
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    const embeddedFrame = await (await preview.locator('iframe[title="Report diagram"]').elementHandle())?.contentFrame();
+    assert.ok(embeddedFrame);
+    assert.equal(await embeddedFrame.evaluate(() => { try { void top!.document.body; return false; } catch { return true; } }), true);
+    checks.push('Embedded HTML keeps interaction state through source switches and expansion, preserves Markdown source and stays isolated from Yard');
+    await embedded.getByRole('button', { name: '继续分析', exact: true }).click();
+    assert.equal(fake.calls('turn/start').length, 1);
+    await page.getByRole('dialog', { name: '继续分析', exact: true }).getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.yard-source-visualization-confirm'));
+    assert.equal(fake.calls('turn/start').length, 2);
+    assert.equal(fake.calls('turn/start')[1]!.params.threadId, threadId);
+    assert.equal(JSON.stringify(fake.calls('turn/start')[1]!.params).includes('分析当前数量 9'), true);
+    checks.push('An embedded follow-up asks for confirmation and targets the document’s owning conversation');
+    await capture('03-markdown-embed');
+    await page.getByRole('button', { name: 'Close report.md tab', exact: true }).click();
+    await page.getByRole('button', { name: 'Open embedded report', exact: true }).click();
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    await page.getByRole('button', { name: 'New tab', exact: true }).last().click();
+    await page.locator('.yard-new-tab-card').filter({ hasText: /^Files$/ }).click();
+    await page.getByRole('treeitem', { name: 'notes', exact: true }).click();
+    await page.getByRole('treeitem', { name: 'report.md', exact: true }).click();
+    await embedded.locator('#total').filter({ hasText: '90' }).waitFor();
+    checks.push('Reopening Markdown and opening it through the right-side file browser restore the same HTML widget state');
+    await page.setViewportSize({ width: 402, height: 874 });
+    const hideSidebar = page.getByRole('button', { name: 'Hide sidebar', exact: true });
+    if (await hideSidebar.isVisible()) await hideSidebar.click();
+    await page.waitForFunction(() => [...document.querySelectorAll('iframe[title="Report diagram"]')].some(frame => {
+      const box = frame.getBoundingClientRect();
+      return box.width > 0 && box.left >= -1 && box.right <= innerWidth + 1;
+    }));
+    await embedded.getByRole('heading', { name: '交互可视化验收' }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture('04-markdown-embed-narrow');
+    checks.push('Embedded HTML is visible in the 402px file preview without page overflow');
+    await page.getByRole('button', { name: 'Toggle file tree', exact: true }).click();
+    await page.getByRole('button', { name: 'Close right sidebar', exact: true }).click();
   }
   await page.setViewportSize({ width: 402, height: 874 });
   await capture('03-mobile');

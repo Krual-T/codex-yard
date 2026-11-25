@@ -1,10 +1,10 @@
-import { AtSign, Bot, Diff, Download, Folders, MessageSquare, MessageSquarePlus, SquareTerminal, Workflow } from 'lucide-react';
+import { AtSign, Bot, Diff, Folders, MessageSquare, MessageSquarePlus, SquareTerminal, Workflow } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Ref, RefObject } from 'react';
 import type { ThreadSummary, TurnSummary } from '../../lib/codex-protocol.ts';
 import { mergeSidechats } from '../native/sidechat-thread-view.ts';
-import { Composer, recoverQueuedDraft, type ComposerHandle, type ComposerImageAttachments } from './composer.tsx';
+import { Composer, moveComposerDraft, persistUnknownDelivery, recoverQueuedDraft, type ComposerHandle, type ComposerImageAttachments } from './composer.tsx';
 import { Transcript, useConversation } from './conversation.tsx';
 import { AsyncQuestionsProvider } from './async-questions.tsx';
 import type { ConversationView } from './conversation.tsx';
@@ -12,10 +12,11 @@ import { deleteQueuedSubmission, forkSidechat, listSidechats, resumeThread, send
   WorkspaceRequestError, type QueuedSubmission } from './host.ts';
 import { browserAtoms, writeAtom } from './host.ts';
 import { Outputs } from './outputs.tsx';
-import { OutputPreview } from './output-preview.tsx';
-import { attachmentOutput, outputFileUrl, type OutputFile, type OutputType, type PluginMention } from './output-types.ts';
+import { attachmentOutput, type OutputFile, type OutputType, type PluginMention } from './output-types.ts';
 import { SourcesPanel, SourcesSummary, useConversationSources } from './conversation-sources.tsx';
-import type { PromptAttachment } from './composer-input.ts';
+import { composerInput, type PromptAttachment } from './composer-input.ts';
+import { conversationScope, pendingMessages } from './pending-messages.ts';
+import { FileTypeIcon } from './file-type-icon.tsx';
 import { mergeLiveTurns, TurnStream } from './turn-stream.ts';
 import { AgentLink, subagentTitle, type OpenSubagent } from './turn-agents.tsx';
 import { TurnChangesPanel, type OpenTurnChanges } from './turn-changes-view.tsx';
@@ -83,13 +84,79 @@ function ImageEditorTab({ tool, visible, select, openImage }: {
 }
 
 const fallbackTitle = (index: number) => index === 1 ? 'Side chat' : 'Side chat ' + index;
-type Tool = { kind: 'new'; placeholder?: boolean; working?: boolean; error?: string } | { kind: 'chat'; view: ConversationView; error?: string } |
+type Tool = { kind: 'new'; placeholder?: boolean; working?: boolean; error?: string } | { kind: 'draft-chat' } | { kind: 'chat'; view: ConversationView; error?: string } |
   { kind: 'agent'; view: ConversationView; title: string } |
   { kind: 'output'; file: OutputFile } | { kind: 'terminal'; session: WorkspaceTerminalSession; number: number } |
-  { kind: 'files'; cwd: string; query?: string } | { kind: 'browser'; view: WorkspaceBrowserView } | { kind: 'iab' } |
+  { kind: 'files'; cwd: string; query?: string; file?: OutputFile } | { kind: 'browser'; view: WorkspaceBrowserView } | { kind: 'iab' } |
   { kind: 'changes'; turnId: string; expanded: boolean } | { kind: 'sources' } | { kind: 'mcp-app'; app: McpAppTab } |
   { kind: 'goal'; threadId: string; hostId: string } | { kind: 'image-preview'; image: EditableImage; hostId: string } | ImageEditorTool;
 type ToolTab = { id: string; tool: Tool };
+
+function DraftSidechat({ source, promote }: { source: TurnStream; promote(view: ConversationView): void }) {
+  const scope = 'sidechat-draft:' + source.hostId + ':' + source.threadId;
+  const child = useRef<ConversationView | undefined>(undefined);
+  const sending = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    const promoted = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope: string; view: ConversationView }>).detail;
+      if (detail?.scope === scope) promote(detail.view);
+    };
+    window.addEventListener('yard-sidechat-draft-promoted', promoted);
+    return () => {
+      alive.current = false;
+      window.removeEventListener('yard-sidechat-draft-promoted', promoted);
+      if (child.current && !sending.current) void moveComposerDraft(scope, conversationScope(child.current.stream.threadId, source.hostId)).catch(console.error);
+      child.current?.stream.disconnect();
+    };
+  }, []);
+  async function handoff(view: ConversationView) {
+    try { await moveComposerDraft(scope, conversationScope(view.stream.threadId, source.hostId)); }
+    finally { sending.current = false; if (!alive.current) view.stream.disconnect(); }
+    // A draft may have been reopened while its original first send was pending.
+    // The stable parent scope lets that new surface receive the same child.
+    window.dispatchEvent(new CustomEvent('yard-sidechat-draft-promoted', { detail: { scope, view } }));
+  }
+  return <>
+    <div className="yard-source-sidechat-draft"><p>Start a side chat</p></div>
+    <div className="yard-source-composer">
+      <Composer scope={scope} label="Work with Codex" draftSource={source}
+        onSend={async (text, _permission, attachments, clientUserMessageId, options) => {
+          sending.current = true;
+          try {
+            if (!child.current) {
+              const thread = await forkSidechat(source.threadId, () => true, source.hostId);
+              child.current = { stream: new TurnStream(thread.id, source.hostId), seed: { thread, turns: [], nextCursor: null } };
+              child.current.stream.connect();
+            }
+            const view = child.current;
+            const { turn } = await sendExistingThread(view.stream.threadId, text, () => true, attachments, source.hostId, clientUserMessageId, options);
+            view.stream.acknowledge(turn);
+            pendingMessages.move(scope, conversationScope(view.stream.threadId, source.hostId), clientUserMessageId, turn.id);
+            return () => handoff(view);
+          } catch (error) {
+            if (error instanceof WorkspaceRequestError && error.uncertain) {
+              pendingMessages.markUnknown(scope, clientUserMessageId, child.current ? 'delivery' : 'creation');
+              if (child.current) {
+                const view = child.current, target = conversationScope(view.stream.threadId, source.hostId);
+                pendingMessages.move(scope, target, clientUserMessageId);
+                pendingMessages.confirm(target, view.stream.read());
+                await persistUnknownDelivery(target);
+                return () => handoff(view);
+              }
+              await persistUnknownDelivery(scope);
+            } else if (!alive.current && child.current) {
+              await handoff(child.current);
+            }
+            sending.current = false;
+            if (!alive.current) child.current?.stream.disconnect();
+            throw error;
+          }
+        }} />
+    </div>
+  </>;
+}
 
 function Sidechat({ view, transferError, openOutput, openSubagent, openPage, openGoal, openImages, tabId }: {
   view: ConversationView; transferError?: string; openOutput(file: OutputFile): void; openSubagent: OpenSubagent; openPage(url: string): void;
@@ -106,6 +173,7 @@ function Sidechat({ view, transferError, openOutput, openSubagent, openPage, ope
   return <AsyncQuestionsProvider stream={stream} history={page?.turns}>
     {(transferError || fault) && <p role="alert">{transferError ?? fault}</p>}
     <WorkspaceOutputLinks value={{ cwd: page?.thread?.cwd ?? '', hostId: stream.hostId, threadId: stream.threadId, open: openOutput, openPage,
+      appendPrompt: text => composer.current?.appendPrompt(text),
       openImages: (images, selectedId) => openImages(images, selectedId, { composer: () => composer.current, stream, turns: page?.turns,
         readHistory: () => imageHistory.current, title: page?.thread?.name ?? undefined, ownerTabId: tabId }) }}>
     <Transcript page={page} stream={stream} more={more} label="Side chat conversation" openSubagent={openSubagent}
@@ -140,12 +208,14 @@ export type ConversationPanelsHandle = {
   openGoal(threadId: string, hostId: string): void;
   openImages(images: readonly EditableImage[], selectedId: string, target: ImageEditorTarget): void;
 };
-export function ConversationPanels({ ref, parentId, hostId, workspace, createOutput, attachSource, insertPlugin, cwd, turns, stream, subagents, openBottomTerminal }: {
+export function ConversationPanels({ ref, parentId, hostId, title, workspace, createOutput, attachSource, insertPlugin, appendPrompt, cwd, turns, stream, subagents, openBottomTerminal }: {
   ref?: Ref<ConversationPanelsHandle>;
   parentId: string; hostId: string; workspace: RefObject<HTMLDivElement | null>;
+  title?: string;
   createOutput(type: OutputType): void;
   attachSource(): void;
   insertPlugin(mention: PluginMention): void;
+  appendPrompt(text: string): void;
   cwd?: string;
   turns?: TurnSummary[];
   stream?: TurnStream;
@@ -164,12 +234,15 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
     } } } } satisfies ToolTab)), entries, selected: value?.selected, visible: value?.visible === true, expanded: value?.expanded === true };
   });
   const [inline, setInline] = useState(false);
+  const [narrow, setNarrow] = useState(false);
   const [pinned, setPinned] = useState(true);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tabs, setTabs] = useState<ToolTab[]>(savedBrowserState.tabs);
   const [selected, setSelected] = useState<string | undefined>(savedBrowserState.selected);
   const [tabVisible, setTabVisible] = useState(savedBrowserState.visible);
   const [toolsExpanded, setToolsExpanded] = useState(savedBrowserState.expanded);
+  const [activeSurface, setActiveSurface] = useState<'main' | 'tool'>('tool');
+  const [closing, setClosing] = useState<{ tab: ToolTab; expanded: boolean }>();
   const paneRatio = useRef<number>(undefined);
   const alive = useRef(false);
   const opening = useRef(new Map<string, symbol>());
@@ -202,7 +275,10 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   }, [tabs, selected, tabVisible, toolsExpanded, browserStateKey]);
   useEffect(() => {
     if (!workspace.current) return;
-    const observer = new ResizeObserver(([entry]) => setInline(entry!.contentRect.width >= 1096));
+    const observer = new ResizeObserver(([entry]) => {
+      setInline(entry!.contentRect.width >= 1096);
+      setNarrow(entry!.contentRect.width < 768);
+    });
     observer.observe(workspace.current);
     return () => observer.disconnect();
   }, [workspace]);
@@ -210,12 +286,59 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   const subscribe = useCallback((listener: () => void) => sidechats.subscribe(hostId, parentId, listener), [hostId, parentId]);
   const read = useCallback(() => sidechats.snapshot(hostId, parentId), [hostId, parentId]);
   const branch = useSyncExternalStore(subscribe, read);
-  const sources = useConversationSources(turns, stream);
+  const parentStream = useMemo(() => stream ?? new TurnStream(parentId, hostId), [stream, parentId, hostId]);
   const supported = sidechats.supportsHost(hostId);
-  const tab = tabs.find(row => row.id === selected) ?? tabs.at(-1);
-  const expanded = tab?.tool.kind === 'changes' ? tab.tool.expanded : toolsExpanded;
-  const rightOpen = !!tab && tabVisible;
-  const imageTarget = rightOpen && tab?.tool.kind === 'image-editor' ? tab.tool.target : undefined;
+  const activeTab = tabs.find(row => row.id === selected) ?? tabs.at(-1);
+  const tab = activeTab ?? closing?.tab;
+  const expanded = activeTab ? activeTab.tool.kind === 'changes' ? activeTab.tool.expanded : toolsExpanded : closing?.expanded ?? false;
+  const rightOpen = !!activeTab && tabVisible;
+  const mainSelected = expanded && activeSurface === 'main';
+  const mainTabId = tabId + '-main';
+  const mainPanelId = tabId + '-main-panel';
+  const mainLabel = title?.trim() || 'Main chat';
+  const renderTabs = closing && !tabs.some(row => row.id === closing.tab.id) ? [...tabs, closing.tab] : tabs;
+  const keepMainComposer = expanded && !mainSelected && !!tab && !['chat', 'draft-chat', 'agent', 'terminal', 'image-preview', 'image-editor'].includes(tab.tool.kind);
+  const preserveMainComposer = keepMainComposer || rightOpen && !mainSelected && tab?.tool.kind === 'image-editor' && !tab.tool.target.ownerTabId;
+  useEffect(() => {
+    if (!closing) return;
+    if (rightOpen) { setClosing(undefined); return; }
+    const timer = setTimeout(() => setClosing(undefined), 240);
+    return () => clearTimeout(timer);
+  }, [closing, rightOpen]);
+  useLayoutEffect(() => {
+    const main = workspace.current?.querySelector<HTMLElement>(':scope > .yard-source-main');
+    if (!main) return;
+    const hideMain = rightOpen && !mainSelected && (expanded || narrow);
+    const children = [...main.children].filter((node): node is HTMLElement => node instanceof HTMLElement);
+    const hidden = children.filter(node => hideMain && !(preserveMainComposer && node.classList.contains('yard-source-composer')));
+    if (hidden.some(node => node.contains(document.activeElement))) {
+      document.getElementById(tabId + '-button-' + tab?.id)?.focus({ preventScroll: true });
+    }
+    for (const node of children) {
+      node.inert = hidden.includes(node);
+      if (hidden.includes(node)) node.setAttribute('aria-hidden', 'true');
+      else node.removeAttribute('aria-hidden');
+    }
+    if (expanded && rightOpen) {
+      main.id = mainPanelId; main.setAttribute('role', 'tabpanel'); main.setAttribute('aria-labelledby', mainTabId);
+    }
+    return () => {
+      for (const node of children) { node.inert = false; node.removeAttribute('aria-hidden'); }
+      if (main.id === mainPanelId) { main.removeAttribute('id'); main.removeAttribute('role'); main.removeAttribute('aria-labelledby'); }
+    };
+  }, [workspace, rightOpen, expanded, narrow, mainSelected, preserveMainComposer, tab?.id, mainTabId, mainPanelId, tabId]);
+  useLayoutEffect(() => {
+    const pane = rightPane.current;
+    const composer = workspace.current?.querySelector<HTMLElement>(':scope > .yard-source-main > .yard-source-composer');
+    if (!pane || !composer || !rightOpen || !keepMainComposer) return;
+    const measure = () => {
+      const box = pane.getBoundingClientRect(), scale = box.width / pane.offsetWidth || 1;
+      pane.style.setProperty('--right-panel-composer-overlay-reserve', (composer.getBoundingClientRect().height / scale + 32) + 'px');
+    };
+    const observer = new ResizeObserver(measure); observer.observe(composer); observer.observe(pane); measure();
+    return () => { observer.disconnect(); pane.style.removeProperty('--right-panel-composer-overlay-reserve'); };
+  }, [workspace, rightOpen, keepMainComposer]);
+  const imageTarget = rightOpen && !mainSelected && tab?.tool.kind === 'image-editor' ? tab.tool.target : undefined;
   useLayoutEffect(() => {
     const pane = rightPane.current, editor = imageTarget?.composer();
     if (!pane || !editor) return;
@@ -256,10 +379,13 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
       }
       if (!/^[1-9]$/.test(event.key)) return;
       const index = Number(event.key) - 1;
-      const next = document.dir === 'rtl' ? tabs.at(-1 - index) : tabs[index];
+      const available = [...(expanded ? ['main'] : []), ...tabs.map(row => row.id)];
+      const next = document.dir === 'rtl' ? available.at(-1 - index) : available[index];
       if (!next || document.querySelector('dialog:modal')) return;
       event.preventDefault();
-      setSelected(next.id);
+      if (next === 'main') setActiveSurface('main');
+      else { setSelected(next); setActiveSurface('tool'); }
+      document.getElementById(next === 'main' ? mainTabId : tabId + '-button-' + next)?.focus({ preventScroll: true });
     };
     const up = (event: KeyboardEvent) => { if (event.key === (mac ? 'Meta' : 'Control')) release(); };
     window.addEventListener('keydown', press); window.addEventListener('keyup', up); window.addEventListener('blur', release);
@@ -267,8 +393,10 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
       release();
       window.removeEventListener('keydown', press); window.removeEventListener('keyup', up); window.removeEventListener('blur', release);
     };
-  }, [rightOpen, tabs, mac]);
+  }, [rightOpen, tabs, mac, expanded, mainTabId, tabId]);
   const summaryOpen = !rightOpen && (inline ? pinned : popoverOpen);
+  const sources = useConversationSources(turns, stream, { hostId, threadId: parentId, cwd,
+    enabled: summaryOpen || rightOpen && tab?.tool.kind === 'sources' });
   useEffect(() => {
     if (!summaryOpen || inline) return;
     const outside = (event: PointerEvent) => {
@@ -295,7 +423,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   }, [supported, summaryOpen, hostId, parentId, branch.loaded, branch.loading, branch.error, branch.nextCursor]);
 
   const rows = mergeSidechats(sidechats, hostId, branch.children, [], branch.loaded, fallbackTitle);
-  const labels = { new: 'New tab', chat: 'Side chat', agent: 'Subagent', output: 'Output preview', terminal: 'Terminal', files: 'Files', browser: 'Browser', iab: 'Agent Browser',
+  const labels = { new: 'New tab', 'draft-chat': 'Side chat', chat: 'Side chat', agent: 'Subagent', output: 'Output preview', terminal: 'Terminal', files: 'Files', browser: 'Browser', iab: 'Agent Browser',
     changes: 'Changes', sources: 'Sources', 'mcp-app': 'Tool app', goal: 'Goal', 'image-editor': 'Image editor', 'image-preview': 'Image preview' };
   const tabButton = (id: string) => tabId + '-button-' + id;
   const tabPanel = (id: string) => tabId + '-panel-' + id;
@@ -303,6 +431,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
     if (tool.kind === 'chat') return rows.find(row => row.conversationId === tool.view.stream.threadId)?.title ?? 'Side chat';
     if (tool.kind === 'agent') return subagents.has(tool.view.stream.threadId) ? subagentTitle(subagents.get(tool.view.stream.threadId)) : tool.title;
     if (tool.kind === 'output') return tool.file.name;
+    if (tool.kind === 'files' && tool.file) return tool.file.name;
     if (tool.kind === 'terminal') return 'Terminal ' + tool.number;
     if (tool.kind === 'mcp-app') return tool.app.name;
     if (tool.kind === 'image-editor') return tool.target.title ?? 'Generated image';
@@ -313,6 +442,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   function showTab(tool: Tool = { kind: 'new' }, existing?: ToolTab, id = existing?.id ?? crypto.randomUUID()) {
     if (!existing) setTabs(current => [...current, { id, tool }]);
     setSelected(id);
+    setActiveSurface('tool');
     setPopoverOpen(false);
     setTabVisible(true);
     return id;
@@ -321,6 +451,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   function replaceTab(id: string, tool: Tool) {
     opening.current.delete(id);
     setTabs(current => current.map(row => row.id === id ? { id, tool } : row));
+    setClosing(current => current?.tab.id === id ? { ...current, tab: { id, tool } } : current);
   }
 
   function openChild(id: string) {
@@ -366,8 +497,10 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
     const index = tabs.indexOf(tab), next = tabs.slice(index + 1).find(retained) ?? tabs.slice(0, index).filter(retained).at(-1);
     setSelected(next?.id);
     if (!next) {
+      setClosing({ tab: target, expanded });
       setTabVisible(false);
       setToolsExpanded(false);
+      setActiveSurface('tool');
     }
     if (!restoreFocus) return;
     if (next) document.getElementById(tabButton(next.id))?.focus();
@@ -414,7 +547,9 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
   }
 
   function openOutput(file: OutputFile) {
-    showTab({ kind: 'output', file }, tabs.find(row => row.tool.kind === 'output' && row.tool.file.path === file.path));
+    const existing = tabs.find(row => row.tool.kind === 'output' && row.tool.file.path === file.path);
+    if (existing) replaceTab(existing.id, { kind: 'output', file });
+    showTab({ kind: 'output', file }, existing);
   }
 
   function openSourceFile(file: PromptAttachment) { openOutput(attachmentOutput(file)); }
@@ -424,8 +559,21 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
     setToolsExpanded(true);
   }
 
+  function openDraftSidechat(replaceId?: string) {
+    const existing = tabs.find(row => row.tool.kind === 'draft-chat') ?? (closing?.tab.tool.kind === 'draft-chat' ? closing.tab : undefined);
+    if (existing) {
+      setTabs(current => {
+        const retained = current.filter(row => !replaceId || replaceId === existing.id || row.id !== replaceId);
+        return retained.some(row => row.id === existing.id) ? retained : [...retained, existing];
+      });
+      if (closing?.tab.id === existing.id) setClosing(undefined);
+      showTab(existing.tool, existing);
+    } else if (replaceId) replaceTab(replaceId, { kind: 'draft-chat' });
+    else showTab({ kind: 'draft-chat' });
+  }
+
   useImperativeHandle(ref, () => ({
-    createSidechat() { void createChild(showTab()); },
+    createSidechat() { openDraftSidechat(); },
     openQueuedSidechat(item) { return createChild(showTab(), item); },
     openOutput,
     openPage,
@@ -474,7 +622,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
     }
     return target.browserTabId;
   }
-  return <>
+  return <WorkspaceOutputLinks value={{ cwd: cwd ?? '', hostId, threadId: parentId, open: openOutput, openPage, appendPrompt }}>
     <div className="yard-source-right-controls">
       <button type="button" title="Summary" aria-label="Summary" ref={summaryTrigger} aria-controls={summaryId} aria-expanded={summaryOpen}
         onClick={() => {
@@ -487,13 +635,14 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
       <button type="button" ref={rightTrigger} title={rightOpen ? 'Close right sidebar' : 'Open right sidebar'}
         aria-label={rightOpen ? 'Close right sidebar' : 'Open right sidebar'} aria-controls={tabId} aria-expanded={rightOpen}
         onClick={() => {
-          if (!rightOpen && !tab) showTab({ kind: 'new', placeholder: true });
+          if (!rightOpen && !activeTab) showTab({ kind: 'new', placeholder: true });
           else { setPopoverOpen(false); setTabVisible(!rightOpen); }
         }}><WorkspaceIcon name={rightOpen ? 'sidebar' : 'sidebarClosed'} className="rotate-180" /></button>
     </div>
     {summaryOpen && <aside className="yard-source-summary rounded-2xl bg-surface-elevated-secondary electron:elevation-prominent" id={summaryId} ref={summarySurface}
       aria-label="Conversation summary" data-summary-inline={inline} data-summary-panel-variant="summary" data-summary-panel-density="default">
-      <Outputs create={createOutput} cwd={cwd} turns={turns} choose={openOutput} hostId={hostId} />
+      <div data-plan-navigation-scope={JSON.stringify([hostId, parentId])} />
+      <Outputs create={createOutput} cwd={cwd} turns={turns} choose={openOutput} hostId={hostId} threadId={parentId} stream={stream} />
       {subagents.size > 0 && <SummarySection key={`${hostId}:${parentId}:subagents`} sectionKey="subagents"
         title="Subagents" itemCount={subagents.size} className="yard-source-subagent-list">
         {[...subagents].map(([id, child]) => <AgentLink key={id} id={id} name={subagentTitle(child)}
@@ -510,39 +659,55 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
       <SourcesSummary key={`${hostId}:${parentId}:sources`} data={sources} openDetails={openSources} openFile={openSourceFile} attach={attachSource} cwd={cwd} insertPlugin={insertPlugin} hostId={hostId} />
       {branch.error && <p role="alert">{branch.error}</p>}
     </aside>}
-    {tab && <aside ref={rightPane} className="yard-source-sidechat" id={tabId} hidden={!rightOpen} data-expanded={expanded} data-tool-kind={tab.tool.kind}
-      aria-label={labels[tab.tool.kind]}>
+    <aside ref={rightPane} className="yard-source-sidechat" id={tabId} data-panel-open={rightOpen} data-expanded={expanded}
+      data-active-surface={mainSelected ? 'main' : 'tool'} data-main-composer={keepMainComposer}
+      data-tool-kind={tab?.tool.kind} inert={!rightOpen} aria-hidden={!rightOpen}
+      aria-label={tab ? labels[tab.tool.kind] : 'Right sidebar'}>
+      {tab && <>
       {rightOpen && !expanded && <WorkspaceSplitter workspace={workspace} pane={tabId} ratio={paneRatio} />}
       <div className="yard-source-sidechat-tabbar">
-        <div className="yard-source-tool-tabs" role="tablist" aria-label="Chat tabs" hidden={tab.tool.kind === 'new' && tab.tool.placeholder}
+        <div className="yard-source-tool-tabs" role="tablist" aria-label="Chat tabs" hidden={!expanded && tab.tool.kind === 'new' && tab.tool.placeholder}
           onKeyDown={event => {
             if ((event.target as HTMLElement).getAttribute('role') !== 'tab') return;
-            const index = tabs.indexOf(tab), last = tabs.length - 1;
+            const available = [...(expanded ? ['main'] : []), ...tabs.map(row => row.id)];
+            const index = available.indexOf(mainSelected ? 'main' : tab.id), last = available.length - 1;
             const target = event.key === 'Home' ? 0 : event.key === 'End' ? last :
-              event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + last) % tabs.length : -1;
-            const next = tabs[target];
+              event.key === 'ArrowRight' ? (index + 1) % available.length : event.key === 'ArrowLeft' ? (index + last) % available.length : -1;
+            const next = available[target];
             if (!next) return;
-            event.preventDefault(); setSelected(next.id); document.getElementById(tabButton(next.id))?.focus();
+            event.preventDefault();
+            if (next === 'main') setActiveSurface('main');
+            else { setSelected(next); setActiveSurface('tool'); }
+            document.getElementById(next === 'main' ? mainTabId : tabButton(next))?.focus();
           }}>
-          {tabs.map((row, index) => {
+          {expanded && <div className="yard-source-labeled-tab yard-source-main-tab" data-active={mainSelected}>
+            <button type="button" role="tab" id={mainTabId} aria-selected={mainSelected} tabIndex={mainSelected ? 0 : -1}
+              aria-controls={mainPanelId} aria-label={mainLabel} title={mainLabel} onClick={() => setActiveSurface('main')}>
+              <WorkspaceIcon name="tabChat" /><span className="yard-source-tool-tab-title">{mainLabel}</span>
+              {showShortcuts && <kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl+'}{document.dir === 'rtl' ? tabs.length + 1 : 1}</kbd>}
+            </button>
+          </div>}
+          {renderTabs.map((row, index) => {
             const { id, tool } = row;
-            const button = <button type="button" role="tab" key={id} id={tabButton(id)} aria-selected={id === tab.id}
-            tabIndex={id === tab.id ? 0 : -1} aria-controls={tabPanel(id)} aria-label={toolTitle(tool)}
-            title={tool.kind === 'browser' ? undefined : toolTitle(tool)} onClick={() => setSelected(id)}
+            const isActive = id === tab.id && !mainSelected;
+            const shortcutIndex = index + (expanded ? 1 : 0);
+            const button = <button type="button" role="tab" key={id} id={tabButton(id)} aria-selected={isActive}
+            tabIndex={isActive ? 0 : -1} aria-controls={tabPanel(id)} aria-label={toolTitle(tool)}
+            title={tool.kind === 'browser' ? undefined : toolTitle(tool)} onClick={() => { setSelected(id); setActiveSurface('tool'); }}
             onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeTab(row); } }}
             onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}>
             {tool.kind === 'agent' ? <Bot className="yard-source-subagent-icon" size={14} aria-hidden="true" /> :
               tool.kind === 'terminal' ? <WorkspaceIcon name="tabTerminal" /> : tool.kind === 'browser' || tool.kind === 'iab' || tool.kind === 'new' ? <WorkspaceIcon name="tabBrowser" /> :
-              tool.kind === 'chat' ? <WorkspaceIcon name="tabChat" /> : tool.kind === 'output' ? <WorkspaceIcon name="tabFile" /> :
-              tool.kind === 'files' ? <WorkspaceIcon name="tabFiles" /> :
+              tool.kind === 'chat' || tool.kind === 'draft-chat' ? <WorkspaceIcon name="tabChat" /> : tool.kind === 'output' ? <FileTypeIcon name={tool.file.name} size={14} /> :
+              tool.kind === 'files' ? tool.file ? <FileTypeIcon name={tool.file.name} size={14} /> : <WorkspaceIcon name="tabFiles" /> :
               tool.kind === 'changes' ? <Diff size={14} aria-hidden="true" /> : tool.kind === 'sources' ? <Workflow size={13} aria-hidden="true" /> :
               tool.kind === 'mcp-app' ? <AtSign size={14} aria-hidden="true" /> : tool.kind === 'goal' ? <GoalIcon name="goal" size={16} /> :
               tool.kind === 'image-editor' || tool.kind === 'image-preview' ? <WorkspaceIcon name="toolImage" /> : null}
             <span className="yard-source-tool-tab-title">{tool.kind === 'browser' ? <BrowserTabTitle view={tool.view} /> : toolTitle(tool)}</span>
-            {showShortcuts && index < 9 && <kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl+'}{document.dir === 'rtl' ? tabs.length - index : index + 1}</kbd>}
+            {showShortcuts && shortcutIndex < 9 && <kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl+'}{document.dir === 'rtl' ? tabs.length - index : shortcutIndex + 1}</kbd>}
             </button>;
             const closeLabel = 'Close ' + toolTitle(tool) + ' tab';
-            return <div className="yard-source-labeled-tab" key={id} data-active={id === tab.id}>
+            return <div className="yard-source-labeled-tab" key={id} data-active={isActive}>
               {button}
               <button type="button" title={closeLabel} aria-label={closeLabel} data-app-shell-tab-close-button="" tabIndex={-1}
                 onMouseDown={event => event.preventDefault()} onClick={() => closeTab(row)}>
@@ -555,18 +720,18 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
           if (tab.tool.kind === 'new' && tab.tool.placeholder && !tab.tool.working) replaceTab(tab.id, { ...tab.tool, placeholder: false });
           else showTab();
         }}><WorkspaceIcon name="plus" /></button>
-        {tab.tool.kind === 'output' && <a aria-label="Download output" title="Download output" href={outputFileUrl(tab.tool.file, 'download', hostId)}>
-          <Download size={14} aria-hidden="true" />
-        </a>}
         <button type="button" className="yard-source-tool-expand" aria-pressed={expanded} aria-label={expanded ? 'Exit full screen' : 'Enter full screen'}
-          title={expanded ? 'Exit full screen' : 'Enter full screen'} onClick={() =>
-            tab.tool.kind === 'changes' ? replaceTab(tab.id, { ...tab.tool, expanded: !expanded }) : setToolsExpanded(value => !value)}>
+          title={expanded ? 'Exit full screen' : 'Enter full screen'} onClick={() => {
+            setActiveSurface('tool');
+            if (tab.tool.kind === 'changes') replaceTab(tab.id, { ...tab.tool, expanded: !expanded });
+            else setToolsExpanded(value => !value);
+          }}>
           <WorkspaceIcon name={expanded ? 'panelCollapse' : 'panelExpand'} />
         </button>
       </div>
-      {tabs.map(({ id, tool }) => {
+      {renderTabs.map(({ id, tool }) => {
         const panel = { panelId: tabPanel(id), labelId: tabButton(id) };
-        const visible = id === tab.id && rightOpen;
+        const visible = id === tab.id && !mainSelected;
         const ownsImageComposer = imageTarget?.ownerTabId === id;
         if (tool.kind === 'terminal') return <TerminalPanel key={id} session={tool.session} visible={visible} tab={panel} />;
         const newTools = (tool.kind === 'new' || tool.kind === 'browser') && <NewTab menu={newTabMenu} actions={[
@@ -579,7 +744,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
             onSearchFiles={cwd ? query => replaceTab(id, { kind: 'files', cwd, query }) : undefined}
             onActionSelect={action => {
               if (action.id === 'terminal' && cwd) replaceTab(id, { kind: 'terminal', number: ++terminalNumber.current, session: { sessionId: crypto.randomUUID(), hostId, cwd } });
-              else if (action.id === 'side-chat') void createChild(id);
+              else if (action.id === 'side-chat') openDraftSidechat(id);
               else if (action.id === 'open-file' && cwd) replaceTab(id, { kind: 'files', cwd });
               else if (action.id === 'agent-browser') replaceTab(id, { kind: 'iab' });
             }} onToggleBottomPanel={openBottomTerminal}>
@@ -587,15 +752,19 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
               {tool.kind === 'new' && tool.error && <p role="alert">{tool.error}</p>}
             </NewTab>;
         return <div className="yard-source-tool-panel" key={id} role="tabpanel" id={panel.panelId} aria-labelledby={panel.labelId}
-          hidden={!visible && !ownsImageComposer} data-image-composer-owner={ownsImageComposer ? '' : undefined}>
+          hidden={!visible && !ownsImageComposer} inert={!visible && !ownsImageComposer} data-image-composer-owner={ownsImageComposer ? '' : undefined}>
           {tool.kind === 'iab' ? visible && <IabBrowserPanel sessionId={parentId} request={requestIabBrowser} /> :
             tool.kind === 'mcp-app' ? <McpAppTabContent app={tool.app} /> :
-            tool.kind === 'output' ? <OutputPreview file={tool.file} hostId={hostId} openFile={openOutput} openPage={openPage} /> : tool.kind === 'chat' ?
+            tool.kind === 'output' ? <WorkspaceFiles root={cwd || tool.file.path.slice(0, tool.file.path.lastIndexOf('/'))}
+              file={tool.file} hostId={hostId} onSelectFile={file => replaceTab(id, { kind: 'output', file })}
+              openLinkedFile={openOutput} openPage={openPage} appendPrompt={appendPrompt} /> : tool.kind === 'draft-chat' ?
+            <DraftSidechat source={parentStream} promote={view => replaceTab(id, { kind: 'chat', view })} /> : tool.kind === 'chat' ?
             <Sidechat view={tool.view} transferError={tool.error} openOutput={openOutput} openSubagent={openSubagent} openPage={openPage} openGoal={openGoal}
               openImages={openImages} tabId={id} /> :
             tool.kind === 'agent' ? <Sidechat view={tool.view} openOutput={openOutput} openSubagent={openSubagent} openPage={openPage} openGoal={openGoal}
               openImages={openImages} tabId={id} /> :
-            tool.kind === 'files' ? <WorkspaceFiles root={tool.cwd} initialQuery={tool.query} hostId={hostId} /> : tool.kind === 'browser' ?
+            tool.kind === 'files' ? <WorkspaceFiles root={tool.cwd} initialQuery={tool.query} hostId={hostId} file={tool.file}
+              onSelectFile={file => replaceTab(id, { ...tool, file })} /> : tool.kind === 'browser' ?
             <BrowserTab view={tool.view}>{newTools}</BrowserTab> : tool.kind === 'sources' ?
             <SourcesPanel data={sources} openFile={openSourceFile} openPage={url => openBrowser(undefined, url)} /> : tool.kind === 'changes' && stream ?
             <TurnChangesPanel key={tool.turnId} turnId={tool.turnId} stream={stream} turns={turns} cwd={cwd} /> :
@@ -605,6 +774,7 @@ export function ConversationPanels({ ref, parentId, hostId, workspace, createOut
               hostId={tool.hostId} visible={visible} onOpenImage={image => openImagePreview(image, tool.hostId)} /></Suspense> : newTools}
         </div>;
       })}
-    </aside>}
-  </>;
+      </>}
+    </aside>
+  </WorkspaceOutputLinks>;
 }
