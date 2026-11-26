@@ -89,14 +89,19 @@ try {
   if (panelTools) {
     const nav = page.locator('.yard-source-nav');
     const navBox = await nav.boundingBox(); assert.ok(navBox);
+    await page.mouse.move(navBox.x + navBox.width / 2, navBox.y + 20);
+    assert.equal(await nav.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)');
     await page.mouse.move(navBox.x + navBox.width - 4, navBox.y + 20);
-    assert.equal(await nav.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)',
+    assert.equal(await nav.evaluate(node => {
+      const rect = node.getBoundingClientRect(); return document.elementFromPoint(rect.right - 4, rect.top + 20) === node;
+    }), true,
       'The resize handle must not intercept the sidebar scrollbar.');
     await snapshot('sidebar-scrollbar-hover');
     const transcript = page.getByRole('region', { name: 'Conversation', exact: true });
     const transcriptBox = await transcript.boundingBox(); assert.ok(transcriptBox);
-    await page.mouse.move(transcriptBox.x + transcriptBox.width - 4, transcriptBox.y + transcriptBox.height - 12);
+    await page.mouse.move(transcriptBox.x + transcriptBox.width / 2, transcriptBox.y + transcriptBox.height / 2);
     assert.equal(await transcript.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)');
+    await page.mouse.move(transcriptBox.x + transcriptBox.width - 4, transcriptBox.y + transcriptBox.height - 12);
     await snapshot('conversation-scrollbar-hover');
     await page.mouse.move(20, 20);
   }
