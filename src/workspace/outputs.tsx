@@ -25,7 +25,7 @@ export function Outputs({ create, choose, cwd, turns, hostId, threadId, stream }
   const [expanded, setExpanded] = useState(true);
   const [opening, setOpening] = useState<{ keyboard: boolean } | null>(null);
   const open = opening !== null;
-  const [limit, setLimit] = useState(50);
+  const [limit, setLimit] = useState(5);
   const { files, loading, error, scannedTurns, totalTurns, retry } = useConversationAssets(turns, stream, { hostId, threadId, cwd });
   useLayoutEffect(() => {
     if (!opening || !menu.current) return;
