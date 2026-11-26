@@ -168,6 +168,24 @@ try {
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.yard-new-tab-card')!).transform === 'none');
   checks.push('New-tab cards visibly respond to press and release without triggering a cancelled click');
   await capture('02-new-tab');
+  await page.getByRole('button', { name: '更多工具', exact: true }).click();
+  const toolsMenu = page.locator('.yard-new-tab-menu[role="menu"]');
+  await toolsMenu.waitFor();
+  await capture('02-tool-menu');
+  await toolsMenu.getByRole('menuitem', { name: '取消固定 文件', exact: true }).click();
+  assert.equal(await page.locator('.yard-new-tab-card').getByText('文件', { exact: true }).count(), 0);
+  assert.equal(await toolsMenu.isVisible(), true);
+  await toolsMenu.getByRole('menuitem', { name: 'Customize', exact: true }).click();
+  const customize = page.getByRole('dialog', { name: 'Customize tools', exact: true });
+  await customize.waitFor();
+  await customize.getByRole('checkbox', { name: '文件', exact: true }).check();
+  await customize.getByRole('button', { name: '上移 文件', exact: true }).click();
+  await customize.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: '更多工具', exact: true }).click();
+  await toolsMenu.getByRole('menuitem', { name: 'Reset to default', exact: true }).click();
+  await toolsMenu.waitFor({ state: 'detached' });
+  checks.push('The reference renderer supports pin, Customize, reset and menu focus lifecycle');
+
   assert.equal(await page.locator('.yard-new-tab-card').getByText('更改', { exact: true }).count(), 0);
   await page.getByRole('button', { name: '退出完整视图', exact: true }).click();
   await page.getByRole('searchbox', { name: '搜索文件或输入网址', exact: true }).waitFor();

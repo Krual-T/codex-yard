@@ -8,6 +8,7 @@ import { createNativeWorkbench } from '../src/native/server.ts';
 import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/fake-codex.ts';
 
 const reference = process.argv.includes('--reference');
+const panelTools = process.argv.includes('--panel-tools');
 const output = resolve(process.env.AGENTS_SHELL_EVIDENCE ?? '.local/workspace-shell-' + (reference ? 'original' : 'react'));
 await mkdir(output, { recursive: true });
 const root = await mkdtemp('/tmp/yard-shell-');
@@ -21,6 +22,10 @@ fake.threads.set(threadId, fixtureThread(threadId, root, {
     agentItem('shell-answer', answer + '\n\n' + Array.from({ length: 35 }, (_, i) => `Paragraph ${i + 1}: transcript content remains centered while its viewport fills the entire conversation pane.`).join('\n\n')),
   ])],
 }));
+if (panelTools) for (let i = 1; i <= 35; i++) {
+  const id = '00000000-0000-4000-8001-' + String(i).padStart(12, '0');
+  fake.threads.set(id, fixtureThread(id, root, { name: 'Sidebar scroll fixture ' + i, path: join(root, id + '.jsonl') }));
+}
 fake.handlers.set('initialize', () => ({ userAgent: 'codex-tui/0.169.1 (Linux)' }));
 fake.handlers.set('getAuthStatus', () => ({ authMethod: 'apikey', authToken: null, requiresOpenaiAuth: false }));
 fake.handlers.set('account/read', () => ({ account: { type: 'apiKey' }, requiresOpenaiAuth: false }));
@@ -67,7 +72,7 @@ async function workspace() {
 }
 async function viewportAtBoundary() {
   const main = await page.locator('.yard-source-main').boundingBox();
-  const paneOpen = await page.locator('.yard-source-sidechat:not([hidden])').count();
+  const paneOpen = await page.locator('.yard-source-sidechat[data-panel-open="true"]').count();
   const boundary = paneOpen ? main : await page.locator('.yard-source-workspace').boundingBox();
   const viewport = await page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox();
   assert.ok(main && boundary && viewport);
@@ -81,6 +86,20 @@ try {
   await page.goto(app.url + '/?initialRoute=' + encodeURIComponent(route), { waitUntil: 'commit' });
   await workspace();
   await snapshot('conversation');
+  if (panelTools) {
+    const nav = page.locator('.yard-source-nav');
+    const navBox = await nav.boundingBox(); assert.ok(navBox);
+    await page.mouse.move(navBox.x + navBox.width - 4, navBox.y + 20);
+    assert.equal(await nav.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)',
+      'The resize handle must not intercept the sidebar scrollbar.');
+    await snapshot('sidebar-scrollbar-hover');
+    const transcript = page.getByRole('region', { name: 'Conversation', exact: true });
+    const transcriptBox = await transcript.boundingBox(); assert.ok(transcriptBox);
+    await page.mouse.move(transcriptBox.x + transcriptBox.width - 4, transcriptBox.y + transcriptBox.height - 12);
+    assert.equal(await transcript.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)');
+    await snapshot('conversation-scrollbar-hover');
+    await page.mouse.move(20, 20);
+  }
   const editor = page.getByRole('textbox', { name: 'Work with Codex', exact: true }).first();
   if (!reference) {
     await viewportAtBoundary();
@@ -125,6 +144,73 @@ try {
   await page.getByRole('button', { name: 'New tab', exact: true }).first().click();
   const selected = page.getByRole('tab', { name: 'New tab', selected: true, exact: true });
   await selected.waitFor();
+  if (panelTools && !reference) {
+    const cards = page.locator('[data-new-tab-scroll-root]:visible .yard-new-tab-card');
+    const more = page.getByRole('button', { name: '更多工具', exact: true });
+    const menu = page.getByRole('menu', { name: '更多工具', exact: true });
+    const cardTitles = () => cards.allTextContents();
+    assert.deepEqual(await cardTitles(), ['Terminal', 'Side chat', 'Files']);
+    assert.equal(await cards.first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(243, 243, 243)');
+    assert.equal(await selected.locator('..').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(241, 241, 241)');
+    const thumbColors = await page.locator('.yard-source-nav, .yard-source-main > .yard-source-transcript').evaluateAll(nodes =>
+      nodes.map(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor));
+    assert.deepEqual(thumbColors, ['rgb(230, 230, 230)', 'rgb(235, 235, 235)']);
+    await more.click();
+    for (const name of ['Files Ctrl+P', 'Terminal Ctrl+`', 'Changes Ctrl+Shift+G', 'Side chat', 'Agent Browser', 'Customize']) {
+      await menu.getByRole('menuitem', { name, exact: true }).waitFor();
+    }
+    assert.equal(await menu.getByRole('menuitem', { name: 'Reset to default', exact: true }).isEnabled(), false);
+    await snapshot('tool-menu');
+    await menu.getByRole('menuitem', { name: '取消固定 Files', exact: true }).click();
+    assert.deepEqual(await cardTitles(), ['Terminal', 'Side chat']);
+    assert.equal(await menu.isVisible(), true, 'Pinning keeps the menu open.');
+    await menu.getByRole('menuitem', { name: '固定 Changes', exact: true }).click();
+    await menu.getByRole('menuitem', { name: 'Customize', exact: true }).click();
+    const customize = page.getByRole('dialog', { name: 'Customize tools', exact: true });
+    await customize.waitFor();
+    await customize.getByRole('button', { name: '上移 Changes', exact: true }).click();
+    await customize.getByRole('button', { name: 'Done', exact: true }).click();
+    assert.deepEqual(await cardTitles(), ['Terminal', 'Changes', 'Side chat']);
+    await page.reload({ waitUntil: 'commit' }); await workspace();
+    await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click();
+    await cards.first().waitFor();
+    assert.deepEqual(await cardTitles(), ['Terminal', 'Changes', 'Side chat']);
+    await more.click();
+    await menu.getByRole('menuitem', { name: 'Reset to default', exact: true }).click();
+    assert.deepEqual(await cardTitles(), ['Terminal', 'Side chat', 'Files']);
+    await more.click();
+    await menu.getByRole('menuitem', { name: 'Changes Ctrl+Shift+G', exact: true }).click();
+    await page.getByRole('region', { name: 'Turn changes', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'New tab', exact: true }).click();
+    await cards.getByText('Side chat', { exact: true }).click();
+    await page.getByRole('tab', { name: 'Side chat', selected: true, exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close Side chat tab', exact: true }).click();
+    await page.keyboard.press('Control+p');
+    await page.getByRole('tab', { name: 'Files', selected: true, exact: true }).waitFor();
+    await page.keyboard.press('Control+Shift+g');
+    await page.getByRole('tab', { name: 'Changes', selected: true, exact: true }).waitFor();
+    for (const width of [1200, 1600, 2000, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      if (width < 768) await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click();
+      await page.getByRole('button', { name: 'Close right sidebar', exact: true }).click();
+      await viewportAtBoundary();
+      if (width >= 1200) {
+        await page.getByRole('button', { name: 'Summary', exact: true }).click();
+        await viewportAtBoundary();
+      }
+      await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click();
+      if (width >= 1200) await viewportAtBoundary();
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'New tab', exact: true }).click();
+    await more.click();
+    const bounds = await menu.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+    await snapshot('tool-menu-narrow');
+    checks.push('Exact light colors; all tool actions and shortcuts; pin/reorder/reset/reload; menu fits 390px; transcript reaches pane edge with summary and split panels');
+    assert.deepEqual(errors, []); passed = true;
+    console.log(JSON.stringify({ passed, checks }));
+  } else {
   await page.keyboard.down('Control'); await page.waitForTimeout(650);
   await snapshot('new-tab-shortcut');
   if (!reference) {
@@ -176,6 +262,7 @@ try {
     checks.push('Profile, host settings messages, settings root and history use the correct renderer without manual refresh');
   } else await page.keyboard.up('Control');
   assert.deepEqual(errors, []); passed = true;
+  }
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png') });
   await writeFile(join(output, 'failure.aria.txt'), await page.locator('body').ariaSnapshot());

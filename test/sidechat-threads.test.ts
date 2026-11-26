@@ -6,7 +6,7 @@ import { transform } from 'esbuild';
 import { rendererRoot } from '../lib/app-resources.ts';
 import { supportsAttachedThreads } from '../lib/codex-protocol.ts';
 import type { ThreadSummary } from '../lib/codex-protocol.ts';
-import { BrowserSidechatThreads } from '../src/native/browser-sidechat-threads.ts';
+import { BrowserSidechatThreads, savedSidechatInstructions, sidechatInstructions } from '../src/native/browser-sidechat-threads.ts';
 import { adaptSidechatThreads } from '../src/native/sidechat-thread-renderer.ts';
 import { mergeSidechats } from '../src/native/sidechat-thread-view.ts';
 import type { ObjectValue } from '../src/native/protocol.ts';
@@ -97,4 +97,11 @@ test('the pinned sidechat adapters parse and fail closed on a different snapshot
     assert.throws(() => adaptSidechatThreads(path, Buffer.from('changed renderer')), /固定界面版本不匹配/);
     assert.equal(adaptSidechatThreads('/unrelated.js', source), source);
   }
+});
+
+test('saved sidechats retain the complete official identity and inherited-history policy', async () => {
+  const source = await readFile(join(rendererRoot, 'assets/app-initial-a68277f60b93.js'), 'utf8');
+  const officialPolicy = source.match(/Gyl=`([^`]+)`/)?.[1];
+  assert.ok(officialPolicy);
+  assert.equal(sidechatInstructions, officialPolicy + '\n\n' + savedSidechatInstructions);
 });

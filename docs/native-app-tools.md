@@ -133,6 +133,15 @@ injection. This permits the explicit same-name definition above to serve SSH
 conversations without changing either App binary. This behavior was checked in
 the shipped code; the integration probe models App protocol clients.
 
+This behavior is version dependent. In a live Windows App 26.1120.6357.0 and CLI
+0.171.0 deployment, restoring the native desktop MCP connection caused an
+App-created thread to use that HTTP mount and expose four native conversation
+tools. A Yard-created thread retained the twelve registered tools and the
+independent Node REPL. The App test thread did not expose Node REPL. Check each
+client's plugin selection and per-thread mount instead of assuming that shared
+storage gives every client the same tools. Native desktop MCP requires the App
+to remain open; Yard's independent host continues after it closes.
+
 Connect Windows App to the execution host over SSH. A Linux App on that host can
 connect directly to the same daemon using `CODEX_APP_SERVER_WS_URL`, retaining
 its local projects. Yard connects to the daemon's Unix socket. CLI 0.164.0 gives

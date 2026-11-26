@@ -28,6 +28,7 @@ import { createThreadProjects } from './thread-projects.ts';
 import { createThreadPins } from './thread-pins.ts';
 import { createBackendSidebarState } from './backend-sidebar-state.ts';
 import { PrewarmedThreads } from './prewarmed-threads.ts';
+import { sidechatBoundary, sidechatInstructions } from './browser-sidechat-threads.ts';
 import type { ThreadProjectOperation } from './thread-projects.ts';
 import { configurationRequest, httpFailure } from './http-fetch.ts';
 import type { HttpWireRequest } from './http-fetch.ts';
@@ -1034,6 +1035,24 @@ export async function createNativeWorkbench(options: Options = {}) {
         : providerRouting.request(hostId, connection, method, requestParams, { mutating: writeMethods.has(method),
           ...(pluginRequest ? { timeoutMs: 300_000 } : {}) });
       let result = isPrewarm ? await prewarmedThreads.start(hostId, execute) : await execute();
+      if (method === 'thread/fork' && params.attachToSource === true) {
+        const thread = record(record(result).thread);
+        try {
+          if (typeof thread.id !== 'string' || thread.attachedToThreadId !== params.threadId || thread.ephemeral) {
+            throw new Error('The host did not return the attached side chat.');
+          }
+          // Fork/resume replays the parent's developer messages on CLI 0.169–0.172.
+          // Append the native boundary to model-visible history before any send.
+          await connection.request('thread/inject_items', { threadId: thread.id, items: [
+            { type: 'message', role: 'developer', content: [{ type: 'input_text', text: sidechatInstructions }] },
+            { type: 'message', role: 'user', content: [{ type: 'input_text', text: sidechatBoundary }] },
+          ] }, { mutating: true });
+        } catch {
+          // The fork already happened. The existing unknown-creation flow keeps
+          // the draft and asks the user to check Side chats before another fork.
+          throw new RpcError('The side chat was created, but its context could not be prepared. Check Side chats before creating another.', { uncertain: true });
+        }
+      }
       if (method === 'thread/list') result = prewarmedThreads.filterList(hostId, result);
       const responseThreadId = record(record(result).thread).id;
       if (typeof responseThreadId !== 'string' || !prewarmedThreads.isHidden(hostId, responseThreadId)) await sidebar.observeResponse(hostId, method, result);

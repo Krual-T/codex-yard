@@ -8,7 +8,7 @@ import { Composer, moveComposerDraft, persistUnknownDelivery, recoverQueuedDraft
 import { Transcript, useConversation } from './conversation.tsx';
 import { AsyncQuestionsProvider } from './async-questions.tsx';
 import type { ConversationView } from './conversation.tsx';
-import { deleteQueuedSubmission, forkSidechat, listSidechats, resumeThread, sendExistingThread, sidechats, submitTransferredInput,
+import { deleteQueuedSubmission, forkSidechat, listSidechats, renameThread, resumeThread, sendExistingThread, sidechats, submitTransferredInput,
   WorkspaceRequestError, type QueuedSubmission } from './host.ts';
 import { browserAtoms, writeAtom } from './host.ts';
 import { Outputs } from './outputs.tsx';
@@ -129,6 +129,10 @@ function DraftSidechat({ source, promote }: { source: TurnStream; promote(view: 
               const thread = await forkSidechat(source.threadId, () => true, source.hostId);
               child.current = { stream: new TurnStream(thread.id, source.hostId), seed: { thread, turns: [], nextCursor: null } };
               child.current.stream.connect();
+              // A fork can inherit its parent's name. Initialize only on creation,
+              // so a failed first send never overwrites a later user/model title.
+              const title = text.trim().split('\n')[0]!.slice(0, 240) || attachments[0]?.name;
+              if (title) { await renameThread(thread.id, title, source.hostId); thread.name = title; }
             }
             const view = child.current;
             const { turn } = await sendExistingThread(view.stream.threadId, text, () => true, attachments, source.hostId, clientUserMessageId, options);
@@ -369,6 +373,19 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
   const [showShortcuts, setShowShortcuts] = useState(false);
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || !(mac ? event.metaKey : event.ctrlKey) || document.querySelector('dialog:modal')) return;
+      const key = event.key.toLowerCase();
+      const action = key === 'p' && !event.shiftKey && cwd ? 'open-file' :
+        key === '`' && !event.shiftKey && cwd ? 'terminal' : key === 'g' && event.shiftKey && stream ? 'review' : null;
+      if (!action) return;
+      event.preventDefault();
+      openLauncherAction(action);
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [mac, cwd, stream, turns, tabs]);
+  useEffect(() => {
     if (!rightOpen) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const release = () => { clearTimeout(timer); timer = undefined; setShowShortcuts(false); };
@@ -452,6 +469,17 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
     opening.current.delete(id);
     setTabs(current => current.map(row => row.id === id ? { id, tool } : row));
     setClosing(current => current?.tab.id === id ? { ...current, tab: { id, tool } } : current);
+  }
+
+  function openLauncherAction(action: string, replaceId?: string) {
+    const id = replaceId ?? showTab();
+    if (action === 'terminal' && cwd) replaceTab(id, { kind: 'terminal', number: ++terminalNumber.current,
+      session: { sessionId: crypto.randomUUID(), hostId, cwd } });
+    else if (action === 'side-chat') openDraftSidechat(id);
+    else if (action === 'open-file' && cwd) replaceTab(id, { kind: 'files', cwd });
+    else if (action === 'review' && stream) replaceTab(id, { kind: 'changes',
+      turnId: stream.read().at(-1)?.id ?? turns?.at(-1)?.id ?? '', expanded: false });
+    else if (action === 'agent-browser') replaceTab(id, { kind: 'iab' });
   }
 
   function openChild(id: string) {
@@ -648,14 +676,17 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
         {[...subagents].map(([id, child]) => <AgentLink key={id} id={id} name={subagentTitle(child)}
           status={child.status.type === 'active' ? 'running' : undefined} open={openSubagent} />)}
       </SummarySection>}
-      {rows.length > 0 && <SummarySection key={`${hostId}:${parentId}:side-chats`} sectionKey="side-chats"
-        title="Side chats" itemCount={rows.length} className="yard-source-sidechat-list">
+      <SummarySection key={`${hostId}:${parentId}:side-chats`} sectionKey="side-chats"
+        title="Side chats" itemCount={rows.length} className="yard-source-sidechat-list"
+        actions={<button type="button" className="yard-source-output-add hover:bg-primary-ghost-hover" aria-label="New side chat"
+          title={supported ? 'New side chat' : 'Side chats require Codex CLI 0.169.1 or later'} disabled={!supported}
+          onClick={() => openDraftSidechat()}><WorkspaceIcon name="plus" /></button>}>
         {rows.map(row => <button type="button" key={row.conversationId}
           data-attached-thread-id={row.conversationId} onClick={() => openChild(row.conversationId)}>
           <MessageSquare size={14} aria-hidden="true" /><span dir="auto">{row.title}</span>
           {row.isResponseInProgress && <span className="yard-source-sidechat-activity" aria-label="In progress" />}
         </button>)}
-      </SummarySection>}
+      </SummarySection>
       <SourcesSummary key={`${hostId}:${parentId}:sources`} data={sources} openDetails={openSources} openFile={openSourceFile} attach={attachSource} cwd={cwd} insertPlugin={insertPlugin} hostId={hostId} />
       {branch.error && <p role="alert">{branch.error}</p>}
     </aside>}
@@ -735,19 +766,15 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
         const ownsImageComposer = imageTarget?.ownerTabId === id;
         if (tool.kind === 'terminal') return <TerminalPanel key={id} session={tool.session} visible={visible} tab={panel} />;
         const newTools = (tool.kind === 'new' || tool.kind === 'browser') && <NewTab menu={newTabMenu} actions={[
-              ...(cwd ? [{ id: 'terminal', title: 'Terminal', icon: <SquareTerminal size={16} aria-hidden="true" /> }] : []),
+              ...(cwd ? [{ id: 'open-file', title: 'Files', keyboardShortcut: mac ? '⌘P' : 'Ctrl+P', icon: <Folders size={16} aria-hidden="true" /> },
+                { id: 'terminal', title: 'Terminal', keyboardShortcut: mac ? '⌘`' : 'Ctrl+`', icon: <SquareTerminal size={16} aria-hidden="true" /> }] : []),
+              ...(stream ? [{ id: 'review', title: 'Changes', keyboardShortcut: mac ? '⌘⇧G' : 'Ctrl+Shift+G', icon: <Diff size={16} aria-hidden="true" /> }] : []),
               ...(supported ? [{ id: 'side-chat', title: 'Side chat', icon: <MessageSquarePlus size={16} aria-hidden="true" /> }] : []),
-              ...(cwd ? [{ id: 'open-file', title: 'Files', icon: <Folders size={16} aria-hidden="true" /> }] : []),
               ...(hostId === 'local' ? [{ id: 'agent-browser', title: 'Agent Browser', icon: <WorkspaceIcon name="tabBrowser" /> }] : []),
             ]}
             yardResolveUrl={newTabAddress} yardOpenUrl={value => openBrowser(id, value, tool.kind === 'browser' ? tool.view : undefined)}
             onSearchFiles={cwd ? query => replaceTab(id, { kind: 'files', cwd, query }) : undefined}
-            onActionSelect={action => {
-              if (action.id === 'terminal' && cwd) replaceTab(id, { kind: 'terminal', number: ++terminalNumber.current, session: { sessionId: crypto.randomUUID(), hostId, cwd } });
-              else if (action.id === 'side-chat') openDraftSidechat(id);
-              else if (action.id === 'open-file' && cwd) replaceTab(id, { kind: 'files', cwd });
-              else if (action.id === 'agent-browser') replaceTab(id, { kind: 'iab' });
-            }} onToggleBottomPanel={openBottomTerminal}>
+            onActionSelect={action => openLauncherAction(action.id, id)} onToggleBottomPanel={openBottomTerminal}>
               {tool.kind === 'new' && tool.working && <p role="status">Opening side chat…</p>}
               {tool.kind === 'new' && tool.error && <p role="alert">{tool.error}</p>}
             </NewTab>;

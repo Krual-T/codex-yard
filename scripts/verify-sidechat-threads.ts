@@ -15,6 +15,7 @@ import type { ObjectValue } from '../src/native/protocol.ts';
 import type { Page as RpcPage, RpcMessage, ThreadSummary } from '../lib/codex-protocol.ts';
 import { supportsAttachedThreads } from '../lib/codex-protocol.ts';
 import { createCliResponsesFixture } from './cli-responses-fixture.ts';
+import { sidechatBoundary, sidechatInstructions } from '../src/native/browser-sidechat-threads.ts';
 
 const root = await mkdtemp('/tmp/yard-sidechat-'), codexHome = join(root, 'codex'), dataDir = join(root, 'data');
 const sourceWorkspace = process.argv.includes('--source-workspace');
@@ -26,11 +27,15 @@ await writeFile(join(dataDir, 'projects.json'), JSON.stringify([{ name: 'Sidecha
 await writeFile(join(dataDir, 'native-state.json'), JSON.stringify({ settings: { localeOverride: 'en-US' } }));
 let release!: () => void;
 const gate = new Promise<void>(resolve => { release = resolve; });
+let releaseInitialTitle!: () => void;
+const initialTitleGate = new Promise<void>(resolve => { releaseInitialTitle = resolve; });
 let renameTo: string | undefined;
 let renameWait: Promise<void> | undefined;
 const titleTools: string[] = [], titleResults: string[] = [];
+const modelRequests: ObjectValue[] = [];
 const provider = await createCliResponsesFixture(body => {
   const request = record(JSON.parse(body)), input = request.input;
+  modelRequests.push(request);
   if (Array.isArray(input)) for (const item of input.map(record)) {
     if (item.type === 'function_call_output') titleResults.push(JSON.stringify(item.output));
   }
@@ -206,7 +211,8 @@ try {
   assert.equal(await page!.locator('#app-shell-sidebar .yard-thread-disclosure').count(), 0);
   assert.equal(await page!.locator('#app-shell-sidebar .yard-thread-branch').count(), 0);
   await openSummary(parent.id);
-  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), 0, 'Empty parents have no Side chats section');
+  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), sourceWorkspace ? 1 : 0,
+    'The React Summary keeps Side chats visible for an empty parent');
   await page!.getByRole('button', { name: /summary|摘要|概要|总结/i }).last().press('Enter');
   await page!.waitForFunction(summaryPainted, false);
   await page!.waitForTimeout(350);
@@ -216,8 +222,19 @@ try {
   await page!.waitForTimeout(300);
   assert.equal(childReads(), before, 'A hidden Summary does not read children after focus');
   await openSummary(parent.id);
-  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), 0);
+  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), sourceWorkspace ? 1 : 0);
   checks.push('Native sidebar rows have no wrapper or disclosure; the original Summary lazily loads sidechats');
+
+  if (sourceWorkspace) {
+    await capture('00-empty-sidechats');
+    await summary().getByRole('button', { name: 'New side chat', exact: true }).click();
+    await page!.getByRole('complementary', { name: 'Side chat', exact: true }).getByRole('textbox').waitFor();
+    assert.equal(requests.filter(request => request.method === 'thread/fork').length, 0);
+    await closeSidechat();
+    await openSummary(parent.id);
+    await summary().getByRole('button', { name: 'New side chat', exact: true }).waitFor();
+    checks.push('Empty Summary retains Side chats and its plus opens a local draft without creating a backend child');
+  }
 
   await openSidechat();
   if (sourceWorkspace) {
@@ -225,11 +242,23 @@ try {
     assert.equal((await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data.length, 0);
     await closeSidechat();
     assert.equal((await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data.length, 0);
-    await openSidechat();
-    renameTo = '🩺 Sidechat named by its agent';
+    await openSummary(parent.id);
+    await summary().getByRole('button', { name: 'New side chat', exact: true }).click();
+    renameTo = '🩺 Sidechat named by its agent'; renameWait = initialTitleGate;
     await page!.getByRole('textbox').last().fill('SIDECHAT_REPLY');
     await page!.getByRole('textbox').last().press('Enter');
+    const firstChild = (await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data;
+    // Wait for the actual tab: the send includes a fork and native context preparation.
+    await page!.getByRole('tab', { name: 'SIDECHAT_REPLY', exact: true }).waitFor({ timeout: 20000 });
+    const named = firstChild[0] ?? (await app!.control.request<RpcPage<ThreadSummary>>('thread/list', { attachedToThreadId: parent.id })).data[0]!;
+    assert.equal((await app!.control.request('thread/read', { threadId: named.id, includeTurns: false })).thread.name, 'SIDECHAT_REPLY');
+    await openSummary(parent.id);
+    await row(named.id).getByText('SIDECHAT_REPLY', { exact: true }).waitFor();
+    await capture('00-initial-message-title');
+    await row(named.id).click();
+    releaseInitialTitle();
     await page!.getByText('Sidechat saved response', { exact: true }).waitFor({ timeout: 20000 });
+    checks.push('Before the model renames it, the first user message is the saved title in both the sidechat tab and parent Summary');
     checks.push('Opening and closing an empty React sidechat makes no backend child; its first send creates and persists exactly one child');
   }
   const fork = requests.find(request => request.method === 'thread/fork')!;
@@ -359,6 +388,8 @@ try {
   await page!.getByText('Sidechat saved response', { exact: true }).last().waitFor({ timeout: 20000 });
   await openSummary(parent.id);
   await row(id).getByText('🩺 Sidechat renamed after restart', { exact: true }).waitFor({ timeout: 20000 });
+  assert.equal(await page!.getByText('Side conversation boundary.', { exact: true }).count(), 0,
+    'The native context boundary stays out of the user conversation');
   assert.equal((await app!.control.request('thread/read', { threadId: parent.id, includeTurns: false })).thread.name, 'Parent conversation');
   assert.equal(titleTools.length, 3);
   checks.push('After Yard and app-server restart, the existing sidechat can call the same tool to rename itself again');
@@ -368,16 +399,31 @@ try {
   await openSummary(parent.id);
   await app!.control.request('thread/archive', { threadId: id }, { mutating: true });
   await row(id).waitFor({ state: 'hidden' });
-  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), 0);
-  checks.push('Archiving the only child removes the native section');
+  assert.equal(await summary().getByText('Side chats', { exact: true }).count(), sourceWorkspace ? 1 : 0);
+  if (sourceWorkspace) await summary().getByRole('button', { name: 'New side chat', exact: true }).waitFor();
+  checks.push(sourceWorkspace ? 'Archiving the only child retains the Side chats heading and creation button'
+    : 'Archiving the only child removes the native section');
   assert.deepEqual(errors, []);
+  const sidechatRequests = modelRequests.slice(1);
+  assert.ok(sidechatRequests.length >= 6);
+  for (const request of sidechatRequests) {
+    const input = (request.input as ObjectValue[]);
+    const hasMessage = (role: string, text: string) => input.some(item => item.role === role
+      && Array.isArray(item.content) && item.content.some(part => record(part).text === text));
+    assert.ok(hasMessage('developer', sidechatInstructions),
+      'Every sidechat model request includes the official side-conversation policy and saved naming instructions');
+    assert.ok(hasMessage('user', sidechatBoundary),
+      'The model sees an explicit inherited-history boundary, including after restart');
+  }
+  report.sidechatIdentityRequests = sidechatRequests.length;
+  checks.push('Actual model requests preserve official sidechat identity, naming instructions and the inherited-history boundary through close, nested chats and backend restart');
   report.scriptedModelRequests = provider.requests; report.titleTools = titleTools; report.titleResults = titleResults; report.ok = true;
 } catch (error) {
   report.error = error instanceof Error ? error.stack : String(error);
   report.titleTools = titleTools; report.titleResults = titleResults;
   await capture('failure').catch(() => {}); throw error;
 } finally {
-  release();
+  release(); releaseInitialTitle();
   await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2) + '\n');
   await writeFile(join(output, 'backend.log'), log);
   await writeFile(join(output, 'requests.json'), JSON.stringify(requests, null, 2) + '\n');

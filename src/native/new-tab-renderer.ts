@@ -88,7 +88,7 @@ export function adaptNewTabModule(path: string, content: Buffer): Buffer {
   } else if (path === '/assets/thread-side-panel-new-tab-17ea66857c53.js') {
     edits.push([
       'function Vt(e){',
-      'function YardNewTabMenu(){return{Dropdown:o,Item:O.Item}}function Vt(e){if(window.workbenchNewTab&&e.yardResolveUrl)return window.workbenchNewTab(e,e.outputArtifacts?.length?(0,Z.jsx)(wt,{artifacts:e.outputArtifacts,onOpen:e.onOpenArtifact,replaceTabId:e.replaceTabId}):null,YardNewTabMenu());',
+      'function YardNewTabDropdown(e){return(0,Z.jsx)(o,{...e,contentClassName:e.className})}function YardNewTabMenu(){return{Dropdown:YardNewTabDropdown,Item:O.ItemSlot}}function Vt(e){if(window.workbenchNewTab&&e.yardResolveUrl)return window.workbenchNewTab(e,e.outputArtifacts?.length?(0,Z.jsx)(wt,{artifacts:e.outputArtifacts,onOpen:e.onOpenArtifact,replaceTabId:e.replaceTabId}):null,YardNewTabMenu());',
     ], [
       'onOpenArtifact:y,outputArtifacts:b,replaceTabId:c,children:r}',
       'onOpenArtifact:y,outputArtifacts:b,replaceTabId:c,children:r,yardResolveUrl:n.yardResolveUrl,yardOpenUrl:n.yardOpenUrl}',

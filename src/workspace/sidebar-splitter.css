@@ -1,10 +1,10 @@
 .yard-source-sidebar { position: relative; }
 .yard-source-sidebar-splitter {
-  position: absolute; z-index: 31; inset-block: 0; inset-inline-end: -4px; width: 8px;
+  position: absolute; z-index: 31; inset-block: 0; inset-inline-end: -8px; width: 8px;
   touch-action: none; cursor: col-resize; outline: none;
 }
 .yard-source-sidebar-splitter::after {
-  content: ""; position: absolute; inset-block: var(--radius-2xl-base, 16px); inset-inline-start: 4px;
+  content: ""; position: absolute; inset-block: var(--radius-2xl-base, 16px); inset-inline-start: 0;
   width: 1px; background: var(--color-border-strong, var(--color-border)); opacity: 0; pointer-events: none;
 }
 .yard-source-sidebar-splitter:is(:hover, :focus-visible, [data-dragging="true"])::after { opacity: 1; }

@@ -74,7 +74,7 @@ Settings → General → 模型供应商 reads config-defined providers and cont
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765). To customize the server, copy `.env.example` to `.env`. `AGENTS_CODEX_BIN` selects a CLI executable; `AGENTS_CODEX_SOCKET` connects directly to an existing backend and skips automatic daemon startup. `AGENTS_APP_TOOLS_ADAPTER` overrides the vendored adapter if needed. Use a short private `AGENTS_DATA_DIR` when necessary: the complete Unix socket path must fit within 107 bytes.
 
-To make Yard, CLI and the desktop App use one persistent process, choose one `CODEX_HOME` and connect each client to its daemon. See [shared backend setup, including Windows/WSL](docs/shared-backend.md). The desktop transport depends on the installed App version.
+To make Yard, CLI and the desktop App use one persistent process, choose one `CODEX_HOME` and connect each client to its daemon. See [shared backend setup, including Windows/WSL](docs/shared-backend.md). Windows App can use its native SSH connection to the same daemon, including correct Linux host identity and attachment uploads; verify the installed App version as described there.
 
 The sidebar opens with up to 50 current local conversations, read directly from the backend while the full workspace loads. You can select a conversation immediately; the workspace keeps that selection when it takes over. This initial view includes project membership and available pins, and does not load conversation history. SSH lists and the composer become available as the full workspace starts. `npm run test:startup:ui` records both initial-list paint and workspace takeover; add `-- --check-handoff` to verify selection during startup.
 

@@ -39,12 +39,12 @@
 }
 .yard-source-main > .yard-source-transcript > .yard-source-transcript-content { max-width: 736px; margin-inline: auto; }
 @container workspace (1096px <= width < 1536px) {
-  .yard-source-main:has(~ .yard-source-summary[data-summary-inline="true"]):not(:has(~ .yard-source-sidechat:not([hidden]))) {
+  .yard-source-main:has(~ .yard-source-summary[data-summary-inline="true"]):not(:has(~ .yard-source-sidechat[data-panel-open="true"])) {
     --yard-thread-overlay: 308px;
   }
 }
 @container workspace (width >= 768px) {
-  .yard-source-workspace .yard-source-main:has(~ .yard-source-sidechat:not([hidden])) > .yard-source-transcript {
+  .yard-source-workspace .yard-source-main:has(~ .yard-source-sidechat[data-panel-open="true"]) > .yard-source-transcript {
     --yard-thread-inset: 27px;
   }
 }

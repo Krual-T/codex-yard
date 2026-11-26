@@ -17,6 +17,7 @@ const turns = Array.from({ length: 12 }, (_, i) => fixtureTurn('history-' + i, [
   { ...agentItem('answer-' + i, i === 0 ? 'Original file: [Report](' + doc + ')' : 'Answer ' + i), phase: 'final_answer' }]));
 const parent = fixtureThread(parentId, root, { name: 'UI parity audit', turns, path: join(root, 'parent.jsonl') });
 const fake = await createFakeCodex(root);
+fake.handlers.set('thread/inject_items', () => ({}));
 fake.threads.set(parentId, parent);
 fake.handlers.set('initialize', () => ({ userAgent: 'codex-tui/0.169.1 (Linux)' }));
 fake.handlers.set('getAuthStatus', () => ({ authMethod: 'apikey', authToken: null, requiresOpenaiAuth: false }));
@@ -68,7 +69,7 @@ fake.handlers.set('thread/fork', params => {
   const child = fake.threads.get(result.thread.id)!;
   child.attachedToThreadId = params.attachToSource ? params.threadId : null;
   child.ephemeral = params.ephemeral === true;
-  child.turns = []; child.name = null;
+  child.turns = []; child.name = fake.threads.get(String(params.threadId))!.name;
   return { ...result, thread: { ...child, turns: [] } };
 });
 const app = await createNativeWorkbench({ port: 0, dataDir: join(root, 'data'), workspace: root,
@@ -193,16 +194,19 @@ try {
   await side.getByRole('alert').filter({ hasText: 'Fixture rejected first send' }).waitFor();
   assert.equal(fake.calls('thread/fork').length, forksBefore + 1);
   assert.equal(await sideEditor.innerText(), 'FIRST_SIDECHAT_MESSAGE');
+  const child = [...fake.threads.values()].find(thread => thread.attachedToThreadId === parentId)!;
+  assert.equal(child.name, 'FIRST_SIDECHAT_MESSAGE', 'The first prompt provides the initial saved title before a model reply');
+  fake.defaultResult('thread/name/set', { threadId: child.id, name: 'User-selected sidechat title' });
   await sideEditor.press('Enter');
   await side.getByRole('region', { name: 'Side chat conversation', exact: true }).getByText('FIRST_SIDECHAT_MESSAGE', { exact: true }).waitFor();
   assert.equal(fake.calls('thread/fork').length, forksBefore + 1);
-  const child = [...fake.threads.values()].find(thread => thread.attachedToThreadId === parentId)!;
+  assert.equal(child.name, 'User-selected sidechat title', 'Retrying the first send preserves a title already chosen by the user');
   assert.equal(fake.calls('turn/start').filter(call => call.params.threadId === child.id).length, 2);
   assert.equal(child.ephemeral, false);
   await capture('03-sidechat-first-send-and-retry');
   report.sidechat = 'opening and cancelling made no fork; first send persisted; rejected send kept input and reused child on retry';
   async function closeSidechat() {
-    await side.getByRole('button', { name: /Close Side chat(?: \d+)? tab/ }).click();
+    await side.locator('.yard-source-labeled-tab[data-active="true"] > [data-app-shell-tab-close-button]').click();
     await page.waitForFunction(() => !document.querySelector('.yard-source-sidechat [role=tabpanel]'));
   }
   async function openDraft() {

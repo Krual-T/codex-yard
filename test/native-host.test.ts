@@ -22,6 +22,7 @@ import { createFakeCodex, fixtureThread, fixtureTurn, NO_REPLY } from './fake-co
 import { fileDaemonFixture } from './file-daemon-fixture.ts';
 import { fileMethods } from '../src/native/files.ts';
 import { nativeFixture } from './native-fixture.ts';
+import { sidechatBoundary, sidechatInstructions } from '../src/native/browser-sidechat-threads.ts';
 
 async function fixture(t: import('node:test').TestContext, httpFetch?: typeof fetch, snapshot?: { data: string; metadata: unknown },
   remote: { hostCatalog?: HostCatalog; sshStream?: typeof createSshProxyStream; remoteFileCommand?: RemoteFileCommand; embeddingOrigins?: string[] } = {}) {
@@ -747,7 +748,7 @@ test('native side-chat forks retain the official temporary contract and accept t
   assert.equal(h.fake.calls('turn/start').length, 0);
 });
 
-test('persistent sidechat requests fail before mutation on an old backend and forward the native contract on 0.169.1', async t => {
+test('persistent sidechats prepare model-visible identity and history boundary before returning the native fork', async t => {
   const h = await fixture(t);
   h.fake.threads.set('parent', fixtureThread('parent', h.root));
   const old = await h.connect();
@@ -758,6 +759,7 @@ test('persistent sidechat requests fail before mutation on an old backend and fo
   h.fake.handlers.set('thread/fork', input => ({ thread: fixtureThread('attached', h.root, {
     attachedToThreadId: input.threadId, forkedFromId: input.threadId as string, ephemeral: false,
   }) }));
+  h.fake.handlers.set('thread/inject_items', () => ({}));
   const upgraded = await h.connect();
   const result = (await upgraded.rpc(1, 'thread/fork', params)).result;
   assert.equal(result.thread.attachedToThreadId, 'parent');
@@ -765,6 +767,18 @@ test('persistent sidechat requests fail before mutation on an old backend and fo
   const request = h.fake.calls('thread/fork')[0]!.params;
   for (const [field, value] of Object.entries(params)) assert.equal(request[field], value);
   assert.ok(request.config, 'The existing standalone tool configuration stays on the fork');
+  assert.deepEqual(h.fake.calls('thread/inject_items').map(call => call.params), [{ threadId: 'attached', items: [
+    { type: 'message', role: 'developer', content: [{ type: 'input_text', text: sidechatInstructions }] },
+    { type: 'message', role: 'user', content: [{ type: 'input_text', text: sidechatBoundary }] },
+  ] }]);
+  assert.equal(h.fake.calls('turn/start').length, 0);
+
+  h.fake.handlers.set('thread/inject_items', () => { throw new Error('Context preparation failed'); });
+  const failed = await upgraded.rpc(2, 'thread/fork', params);
+  assert.equal(failed.error.data.uncertain, true, 'A created child must use the existing unknown-creation recovery instead of automatically forking again');
+  assert.match(failed.error.message, /side chat was created/);
+  assert.equal(h.fake.calls('thread/fork').length, 2);
+  assert.equal(h.fake.calls('turn/start').length, 0);
 });
 
 test('SSH RPC, events and approvals retain their host and never receive a local tool socket', async t => {

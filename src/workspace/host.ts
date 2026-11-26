@@ -5,7 +5,7 @@ import type { SidebarProjectDetails, StartupHost, StartupSidebar } from '../nati
 import type { ProjectAppearance } from '../native/project-appearance.ts';
 import type { SidebarProject } from '../native/backend-sidebar-state.ts';
 import type { SidebarSectionsBridge } from '../native/browser-sidebar-sections.ts';
-import { savedSidechatInstructions, type BrowserSidechatThreads } from '../native/browser-sidechat-threads.ts';
+import { sidechatInstructions, type BrowserSidechatThreads } from '../native/browser-sidechat-threads.ts';
 import type { ModelSummary, Page, RpcId, SessionConfig, ThreadItemSummary, ThreadResponse, ThreadSettingsResponse, ThreadSummary, TurnSummary } from '../../lib/codex-protocol.ts';
 import type { publicPermissions } from '../../lib/permissions.ts';
 import type { ProviderSnapshot } from '../native/model-selection.ts';
@@ -428,7 +428,7 @@ export async function forkSidechat(threadId: string, stillSelected: () => boolea
   if (!sidechats.supportsHost(hostId)) throw new Error('Side chats require Codex CLI 0.169.1 or later.');
   const { thread } = await request<ThreadResponse>('thread/fork', {
     threadId, attachToSource: true, ephemeral: false, excludeTurns: true,
-    developerInstructions: savedSidechatInstructions,
+    developerInstructions: sidechatInstructions,
   }, { hostId });
   if (thread.attachedToThreadId !== threadId || thread.ephemeral) throw new Error('The host did not save this side chat.');
   return thread;

@@ -142,15 +142,16 @@ export function ToolSubmenu({ label, icon, children, onOpen }: {
 
 const Dropdown: NewTabMenu['Dropdown'] = props => <ToolMenu {...props} label="更多工具" />;
 
-export const ToolMenuItem = ({ onSelect, children, 'aria-label': label }:
+export const ToolMenuItem = ({ onSelect, children, 'aria-label': label, disabled, className }:
   React.ComponentProps<NewTabMenu['Item']> & Pick<React.AriaAttributes, 'aria-label'>) =>
-  <button type="button" role="menuitem" tabIndex={-1} aria-label={label} onClick={event => {
+  <button type="button" role="menuitem" tabIndex={-1} aria-label={label} disabled={disabled} className={className} onClick={event => {
+    onSelect(event);
+    if (event.defaultPrevented) return;
     let menu = event.currentTarget.closest<HTMLElement>('[role="menu"][popover]');
     while (menu) {
       if (menu.matches(':popover-open')) menu.hidePopover();
       menu = menu.parentElement?.closest<HTMLElement>('[role="menu"][popover]') ?? null;
     }
-    onSelect();
   }}>{children}</button>;
 
 export const newTabMenu: NewTabMenu = { Dropdown, Item: ToolMenuItem };

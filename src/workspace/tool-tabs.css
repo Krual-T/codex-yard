@@ -6,7 +6,7 @@
 }
 .yard-source-sidechat-tabbar .yard-source-labeled-tab[data-active="true"] {
   border-color: var(--color-border);
-  background: var(--color-surface-elevated-secondary, var(--color-surface));
+  background: rgb(241 241 241);
   box-shadow: var(--shadow-sm, 0 1px 2px #00000008);
 }
 :root[data-theme="dark"] .yard-source-sidechat-tabbar .yard-source-labeled-tab[data-active="true"] { background: var(--color-background-primary-ghost-hover); }
