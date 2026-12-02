@@ -8,7 +8,7 @@ import type { SidebarSectionsBridge } from '../native/browser-sidebar-sections.t
 import { sidechatInstructions, type BrowserSidechatThreads } from '../native/browser-sidechat-threads.ts';
 import type { ModelSummary, Page, RpcId, SessionConfig, ThreadItemSummary, ThreadResponse, ThreadSettingsResponse, ThreadSummary, TurnSummary } from '../../lib/codex-protocol.ts';
 import type { publicPermissions } from '../../lib/permissions.ts';
-import type { ProviderSnapshot } from '../native/model-selection.ts';
+import { modelIdentity, modelSelection, type ProviderSnapshot } from '../native/model-selection.ts';
 import { composerInput, type PromptAttachment } from './composer-input.ts';
 import { validPluginId, type PluginMention } from './output-types.ts';
 import { ThreadSubscriptions } from './thread-subscriptions.ts';
@@ -234,6 +234,7 @@ export async function recoverConversation(threadId: string, hostId: string, anch
 
 export type ComposerModel = ModelSummary & {
   model?: string; displayName?: string; defaultReasoningEffort?: string | null;
+  inputModalities?: string[];
   supportedReasoningEfforts?: { reasoningEffort: string; description: string }[];
 };
 export type ComposerPermission = ReturnType<typeof publicPermissions>[number];
@@ -331,7 +332,8 @@ export async function stageComposerFile(file: File, hostId = 'local'): Promise<P
     if (!uploaded?.fsPath) throw new Error('Unable to transfer file to the conversation host.');
     path = uploaded.fsPath;
   }
-  return { name: file.name, path, image: /^image\/(?:png|jpeg|gif|webp)$/i.test(file.type) };
+  return { name: file.name, path, image: /^image\/(?:png|jpeg|gif|webp)$/i.test(file.type),
+    ...(/^audio\//i.test(file.type) || !file.type && /\.(?:wav|mp3|m4a|ogg|oga|flac|aac|opus|webm)$/i.test(file.name) ? { audio: true } : {}) };
 }
 
 export type SubmissionOptions = { turnTrigger?: 'image_edit' | 'send_user_message_async_question' | 'plan_implementation' | 'plan_feedback';
@@ -348,11 +350,31 @@ export async function setConversationMode(threadId: string, mode: 'default' | 'p
   return request('thread/settings/update', { threadId, collaborationMode: collaborationMode(mode, current) }, { hostId });
 }
 
-function startTurn(threadId: string, text: string, attachments: readonly PromptAttachment[], hostId = 'local', clientUserMessageId = crypto.randomUUID() as string,
+async function requireAudioModel(input: readonly unknown[], threadId: string, hostId: string) {
+  if (!input.some(value => ['audio', 'localAudio'].includes(String(record(value).type)))) return;
+  const settings = await resumeThread(threadId, hostId);
+  const model = settings.model;
+  const qualified = model && settings.modelProvider && !modelSelection(model) ? modelIdentity(settings.modelProvider, model) : model;
+  let page = await composerModelPage(hostId), found: ComposerModel | undefined;
+  const seen = new Set<string>();
+  for (;;) {
+    found = page.data.find(candidate => [candidate.id, candidate.model].some(id => id === model || id === qualified));
+    if (found || !page.nextCursor || seen.has(page.nextCursor)) break;
+    seen.add(page.nextCursor);
+    page = await request<Page<ComposerModel>>('model/list', { limit: 100, cursor: page.nextCursor }, { hostId });
+  }
+  if (!found?.inputModalities?.includes('audio')) {
+    throw new Error('The selected model does not advertise audio input. Choose an audio-capable model, or use Dictate for speech to text.');
+  }
+}
+
+async function startTurn(threadId: string, text: string, attachments: readonly PromptAttachment[], hostId = 'local', clientUserMessageId = crypto.randomUUID() as string,
   options?: SubmissionOptions, settings?: ThreadSettingsResponse) {
+  const input = composerInput(text, attachments);
+  await requireAudioModel(input, threadId, hostId);
   return request<{ turn: TurnSummary }>('turn/start', {
     threadId, clientUserMessageId,
-    input: composerInput(text, attachments),
+    input,
     ...(options?.turnTrigger ? { turnTrigger: options.turnTrigger } : {}),
     ...(options?.collaborationMode && settings ? { collaborationMode: collaborationMode(options.collaborationMode, settings) } : {}),
   }, { hostId });
@@ -363,6 +385,7 @@ export class MessageEditStopped extends Error {}
 export async function replaceLatestMessage(threadId: string, turnId: string, input: readonly unknown[], hostId: string, stillSelected: () => boolean) {
   const check = () => { if (!stillSelected()) throw new Error('The conversation changed before the edit was submitted.'); };
   await ensureSignedIn(hostId);
+  await requireAudioModel(input, threadId, hostId);
   check();
   const { thread } = await resumeThread(threadId, hostId);
   if (thread.id !== threadId || thread.ephemeral || thread.status.type === 'active') {
@@ -458,14 +481,17 @@ export async function listQueuedSubmissions(threadId: string, hostId: string) {
   return entries;
 }
 
-export function enqueueMessage(threadId: string, text: string, attachments: readonly PromptAttachment[], hostId: string) {
+export async function enqueueMessage(threadId: string, text: string, attachments: readonly PromptAttachment[], hostId: string) {
+  const input = composerInput(text, attachments);
+  await requireAudioModel(input, threadId, hostId);
   return request<{ queuedSubmission: QueuedSubmission }>('thread/queue/add', {
-    threadId, input: composerInput(text, attachments), clientUserMessageId: crypto.randomUUID(),
+    threadId, input, clientUserMessageId: crypto.randomUUID(),
   }, { hostId });
 }
 
-export function steerTurn(threadId: string, expectedTurnId: string, input: readonly unknown[], hostId: string,
+export async function steerTurn(threadId: string, expectedTurnId: string, input: readonly unknown[], hostId: string,
   clientUserMessageId = crypto.randomUUID() as string, responsesapiClientMetadata?: Record<string, string> | null) {
+  await requireAudioModel(input, threadId, hostId);
   return request<{ turnId: string }>('turn/steer', {
     threadId, expectedTurnId, input, clientUserMessageId, responsesapiClientMetadata,
   }, { hostId });
@@ -475,7 +501,8 @@ export function deleteQueuedSubmission(threadId: string, queuedSubmissionId: str
   return request<{ deleted: boolean }>('thread/queue/delete', { threadId, queuedSubmissionId }, { hostId });
 }
 
-export function submitTransferredInput(threadId: string, item: QueuedSubmission, hostId: string) {
+export async function submitTransferredInput(threadId: string, item: QueuedSubmission, hostId: string) {
+  await requireAudioModel(item.input, threadId, hostId);
   return request<{ turn: TurnSummary }>('turn/start', { threadId, input: item.input,
     clientUserMessageId: item.clientUserMessageId, responsesapiClientMetadata: item.responsesapiClientMetadata,
   }, { hostId });
@@ -486,8 +513,9 @@ export function reorderQueuedSubmissions(threadId: string, queuedSubmissionIds: 
 }
 
 export async function startQueuedSubmission(threadId: string, queuedSubmissionId: string | undefined, hostId: string,
-  stillSelected: () => boolean) {
+  stillSelected: () => boolean, input: readonly unknown[] = []) {
   await ensureSignedIn(hostId);
+  await requireAudioModel(input, threadId, hostId);
   const { thread } = await resumeThread(threadId, hostId);
   if (thread.id !== threadId || !stillSelected()) throw new Error('The conversation changed before the message was sent.');
   return request<{ turn: TurnSummary }>('thread/queue/start', { threadId, queuedSubmissionId }, { hostId });
@@ -565,22 +593,16 @@ export function onSidebarChanged(update: (change: SidebarChange) => void) {
   return () => window.removeEventListener('message', receive);
 }
 
-export async function sendNewThread(projectId: string | undefined, text: string, stillComposing: () => boolean,
+export async function sendNewThread(projectId: string | undefined, text: string,
   observe: (id: string) => void, permissionChoice?: string, attachments: readonly PromptAttachment[] = [], clientUserMessageId?: string,
   options?: SubmissionOptions) {
-  const check = () => {
-    if (!stillComposing()) throw new Error('The workspace changed before the message was sent.');
-  };
   await ensureSignedIn();
-  check();
   const cwd = projectId === undefined ? (await host.workbenchProjectlessThreadCwd()).cwd : await projectRoot(projectId);
-  check();
-  // Reuse the native hidden-start flow. A change of destination during start
-  // leaves the thread private, to be cleaned up by the same host expiry.
+  // The first send owns the chosen destination even if the user leaves the
+  // composer. Keep the new thread private until it has a turn to send.
   const started = await request<ThreadResponse & ThreadSettingsResponse>('thread/start', { cwd, historyMode: 'paginated',
     ...(projectId ? { projectId } : {}), ...(permissionChoice ? { yardPermissionChoice: permissionChoice } : {}) }, { type: 'thread-prewarm-start' });
   const { thread } = started;
-  check();
   observe(thread.id);
   const { turn } = await startTurn(thread.id, text, attachments, 'local', clientUserMessageId, options, started);
   return { thread, turn };

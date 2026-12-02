@@ -1,6 +1,7 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Mic, Pencil, X } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
 import { record } from '../native/protocol.ts';
+import { appendDictatedText, DictationButton } from './dictation.tsx';
 
 type Option = { label: string; description: string };
 export type Question = { id: string; question: string; options: Option[]; custom: boolean; secret: boolean };
@@ -136,9 +137,10 @@ export function InputRequestCard({ questions, submitted, error, onAnswer, onDism
           <textarea key={question.id} rows={1} value={typed} aria-label={prompt} placeholder={prompt}
             autoComplete="off" disabled={submitted}
             onKeyDown={onTextEnter} onChange={event => write(event.target.value)} />}
-        <button type="button" className="yard-source-input-dictate" aria-label="Dictate" title="Dictate" disabled>
-          <Mic size={14} aria-hidden="true" />
-        </button>
+        {!question.secret && <DictationButton className="yard-source-input-dictate" size={14} disabled={submitted}
+          scope={heading + ':' + question.id} onText={text => {
+            setWritten(previous => new Map(previous).set(question.id, appendDictatedText(previous.get(question.id) ?? '', text)));
+          }} />}
       </>}
       <button type="button" data-primary={!!typed.trim() || undefined} disabled={submitted}
         onClick={() => commit(typed.trim())}>{typed.trim() ? 'Submit' : 'Skip'}</button>

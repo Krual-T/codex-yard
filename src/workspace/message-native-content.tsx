@@ -9,6 +9,7 @@ import { externalMessageUrl, messageLinkTarget, type MessageResource } from './m
 import { fileFromLink, outputFileUrl, type OutputFile } from './output-types.ts';
 import { nativeCitationOutputs } from './output-files.ts';
 import { Visualization } from './visualization.tsx';
+import { useFileContextMenu } from './file-context-menu.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import './message-native-content.css';
 
@@ -48,6 +49,7 @@ export function ResourceMention({ resource, children }: { resource: MessageResou
 
 export function NativeFileCitation({ attributes }: { attributes: Record<string, string> }) {
   const workspace = useContext(WorkspaceOutputLinks);
+  const fileMenu = useFileContextMenu();
   const file = citationFile(attributes, workspace?.cwd ?? '');
   const external = attributes.path && externalMessageUrl(attributes.path);
   const target = file?.artifact?.target;
@@ -59,9 +61,12 @@ export function NativeFileCitation({ attributes }: { attributes: Record<string, 
   if (external) return <a className="yard-source-message-link _ExternalMarkdownLink_1fgd0_2 _InlineMentionFocusRing_1fgd0_2"
     href={external} target="_blank" rel="noopener noreferrer"><MessageMention icon={<FileText />}>{label}</MessageMention></a>;
   if (!file || !workspace) return label ?? null;
+  const actions = { file, hostId: workspace.hostId ?? 'local', open: () => workspace.open(file),
+    reveal: workspace.reveal ? () => workspace.reveal!(file) : undefined };
   return <button type="button" className="yard-source-message-link yard-reply-mention _InlineMentionFocusRing_1fgd0_2"
-    data-file-reference="true" data-citation-purpose={attributes.purpose} title={file.path} aria-label={label}
-    onClick={() => workspace.open(file)}><MessageMention icon={<ReplyFileIcon file={file} />}>{label}</MessageMention></button>;
+    data-file-reference="true" data-citation-purpose={attributes.purpose} title={file.path} aria-label={label} aria-haspopup="menu"
+    onClick={actions.open} onContextMenu={event => fileMenu(event, actions)}
+    onKeyDown={event => fileMenu(event, actions)}><MessageMention icon={<ReplyFileIcon file={file} />}>{label}</MessageMention></button>;
 }
 
 function NativeOutputCard({ file }: { file: OutputFile }) {

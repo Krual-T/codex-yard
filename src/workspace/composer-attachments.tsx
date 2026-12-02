@@ -117,8 +117,8 @@ export function AttachmentPicker({ add, disabled, picker, folderPicker, open, op
   </>;
 }
 
-export function AttachmentCard({ name, file, error, retry, remove, pastedText = file?.pastedText, restoreText, preview = true, hostId = 'local' }: {
-  name: string; file?: PromptAttachment; error?: string; hostId?: string; preview?: boolean; retry?(): void; remove?(): void;
+export function AttachmentCard({ name, file, source, error, retry, remove, pastedText = file?.pastedText, restoreText, preview = true, hostId = 'local' }: {
+  name: string; file?: PromptAttachment; source?: File; error?: string; hostId?: string; preview?: boolean; retry?(): void; remove?(): void;
   pastedText?: PastedText; restoreText?(): Promise<void>;
 }) {
   const links = useContext(WorkspaceOutputLinks);
@@ -128,7 +128,8 @@ export function AttachmentCard({ name, file, error, retry, remove, pastedText = 
     const output = attachmentOutput(file);
     if (links) links.open(output); else setOpened(output);
   };
-  if (file?.image && preview) return <ImageAttachment file={file} hostId={hostId} remove={remove} />;
+  if (preview && (file?.image || source && /^image\/(?:png|jpeg|gif|webp)$/i.test(source.type)))
+    return <ImageAttachment name={name} file={file} source={source} error={error} retry={retry} hostId={hostId} remove={remove} />;
   if (pastedText) return <PastedTextAttachment name={name} file={file} text={pastedText} error={error}
     retry={retry} remove={remove} restore={restoreText} hostId={hostId} />;
   return <span className="yard-source-attachment">
@@ -197,19 +198,27 @@ function PastedTextAttachment({ name, file, text, error, retry, remove, restore,
   </div>;
 }
 
-function ImageAttachment({ file, hostId, remove }: { file: PromptAttachment; hostId: string; remove?(): void }) {
+function ImageAttachment({ name, file, source, error, retry, hostId, remove }: {
+  name: string; file?: PromptAttachment; source?: File; error?: string; retry?(): void; hostId: string; remove?(): void;
+}) {
   const [open, setOpen] = useState(false);
-  return <div className="yard-source-image-attachment relative flex size-30.5 shrink-0 group/composer-attachment">
-    <button type="button" className="composer-attachment-surface relative block size-full cursor-interaction overflow-hidden rounded-2xl bg-surface-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      aria-label={file.name} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <img src={attachmentUrl(hostId, file.path)} alt="User attachment" className="size-full object-cover" />
-      <span aria-hidden="true" className="composer-attachment-surface pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-border ring-inset group-hover/composer-attachment:bg-text/5 group-hover/composer-attachment:ring-border-strong group-has-focus-visible/composer-attachment:ring-border-strong" />
+  const [localUrl, setLocalUrl] = useState<string>();
+  useEffect(() => {
+    if (!source || file) { setLocalUrl(undefined); return; }
+    const url = URL.createObjectURL(source); setLocalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [source, file]);
+  return <div className="yard-source-image-attachment" aria-busy={!file && !error || undefined}>
+    <button type="button" className="yard-source-image-attachment-preview" disabled={!file}
+      aria-label={name} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <img src={file ? attachmentUrl(hostId, file.path) : localUrl} alt="User attachment" />
     </button>
-    {remove && <button type="button"
-      className="absolute -top-0.5 -right-0.5 flex size-4 cursor-interaction items-center justify-center rounded-full bg-primary-solid text-primary-solid shadow-sm pointer-events-none opacity-0 ring-2 ring-surface group-focus-visible/composer-attachment:pointer-events-auto group-focus-visible/composer-attachment:opacity-100 group-hover/composer-attachment:pointer-events-auto group-hover/composer-attachment:opacity-100 group-has-focus-visible/composer-attachment:pointer-events-auto group-has-focus-visible/composer-attachment:opacity-100 hover:bg-text/80 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
-      aria-label={'Remove ' + file.name} onClick={remove}>
+    {error && <button type="button" className="yard-source-image-attachment-retry" title={error}
+      aria-label={'Retry upload ' + name} onClick={retry}><RotateCw size={20} aria-hidden="true" /><span>Retry upload</span></button>}
+    {remove && <button type="button" className="yard-source-attachment-remove"
+      aria-label={'Remove ' + name} onClick={remove}>
       <WorkspaceIcon name="closeSmall" size={12} />
     </button>}
-    {open && <ImagePreview image={file} hostId={hostId} close={() => setOpen(false)} />}
+    {open && file && <ImagePreview image={file} hostId={hostId} close={() => setOpen(false)} />}
   </div>;
 }

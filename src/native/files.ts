@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SshHost } from './ssh.ts';
 import type { ObjectValue } from './protocol.ts';
@@ -12,6 +13,7 @@ import { record } from './protocol.ts';
 import { visualizationSandboxPolicy } from './visualizations.ts';
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+const runFile = promisify(execFile);
 interface Metadata { isFile: boolean; isDirectory: boolean; sizeBytes: number; mtimeMs: number; createdAtMs: number | null }
 interface DaemonMetadata { isFile: boolean; isDirectory: boolean; isSymlink: boolean; modifiedAtMs: number; createdAtMs: number }
 interface DaemonEntry { fileName: string; isDirectory: boolean; isFile: boolean }
@@ -48,9 +50,13 @@ export function contentKind(bytes: Uint8Array, partial = false): 'text' | 'binar
   const mime = mediaType('', Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   if (mime.startsWith('image/')) return 'image';
   if (mime === 'application/pdf') return 'pdf';
-  if (bytes.some(byte => byte === 0 || byte < 32 && ![9, 10, 12, 13].includes(byte))) return 'binary';
-  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: partial }); return 'text'; }
-  catch { return 'binary'; }
+  return isUtf8Text(bytes, partial) ? 'text' : 'binary';
+}
+
+function isUtf8Text(bytes: Uint8Array, partial = false) {
+  if (bytes.some(byte => byte < 32 && byte !== 9 && byte !== 10 && byte !== 12 && byte !== 13)) return false;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: partial }); return true; }
+  catch { return false; }
 }
 
 function mediaType(path: string, bytes: Buffer) {
@@ -83,6 +89,20 @@ function filename(value: unknown) {
   if (typeof value !== 'string' || !value || value === '.' || value === '..' || /[\0\r\n/\\]/.test(value)) throw new Error('无效的文件名');
   return value;
 }
+function fileJson(response: ServerResponse, status: number, data: ObjectValue) {
+  response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(data)); return true;
+}
+async function readFileJson(request: IncomingMessage, maxBytes: number) {
+  if (!request.headers['content-type']?.startsWith('application/json')) throw new Error('需要 JSON 文件操作请求');
+  let size = 0; const chunks: Buffer[] = [];
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) { request.resume(); throw new Error('文件操作请求超出大小限制'); }
+    chunks.push(chunk);
+  }
+  return record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+}
 
 export const fileEndpoints = new Set(['workspace-directory-entries', 'remote-workspace-directory-entries', 'read-file', 'read-file-metadata', 'read-file-binary', 'paths-exist', 'workspace-files', 'ensure-directory', 'visualization-read']);
 export const fileMethods = new Set(['fs/readFile', 'fs/readDirectory', 'fs/getMetadata', 'fs/createDirectory', 'fs/writeFile']);
@@ -92,16 +112,16 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
   const uploads = new Map<string, string>();
   const attachmentDirectories = new Map<string, Set<string>>();
   const creatingAttachments = new Set<string>();
-  const editableRevisions = new Map<string, { hostId: string; target: string; digest: string; expires: number }>();
+  const editableRevisions = new Map<string, { hostId: string; target: string; digest: string; expires: number; text?: { root: string; realPath: string } }>();
   const saving = new Set<string>();
   // A digest retains a comparison to the loaded document without keeping
-  // another entire Office file in memory for every open editor.
+  // another entire file in memory for every open editor.
   const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-  function revision(hostId: string, target: string, data: Buffer) {
+  function revision(hostId: string, target: string, data: Buffer, text?: { root: string; realPath: string }) {
     for (const [key, value] of editableRevisions) if (value.expires < Date.now()) editableRevisions.delete(key);
     while (editableRevisions.size >= 128) editableRevisions.delete(editableRevisions.keys().next().value!);
     const value = randomUUID();
-    editableRevisions.set(value, { hostId, target, digest: digest(data), expires: Date.now() + 30 * 60_000 });
+    editableRevisions.set(value, { hostId, target, digest: digest(data), expires: Date.now() + 30 * 60_000, text });
     return value;
   }
   function host(value: unknown) {
@@ -136,6 +156,14 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
   }
   async function canonical(hostId: string, target: string) {
     return hostId === 'local' ? realpath(target) : (await remote(hostId, `realpath -ze -- ${quote(target)}`)).toString().replace(/\0$/, '');
+  }
+  async function workspaceFile(hostId: string, root: string, target: string) {
+    if (!within(root, target) || root === target) throw new Error('文件必须位于工作区内');
+    const info = await daemonMetadata(hostId, target);
+    if (!info.isFile || info.isSymlink) throw new Error('只允许修改普通文件');
+    const [realRoot, realPath] = await Promise.all([canonical(hostId, root), canonical(hostId, target)]);
+    if (!within(realRoot, realPath) || realRoot === realPath) throw new Error('文件必须位于工作区内');
+    return realPath;
   }
   async function prefix(hostId: string, target: string, length: number) {
     if (hostId === 'local') {
@@ -241,40 +269,64 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
   }
 
   async function http(request: IncomingMessage, response: ServerResponse, url: URL, htmlPolicy = visualizationSandboxPolicy) {
+    if (url.pathname === '/api/files/rename' && request.method === 'POST') {
+      const params = await readFileJson(request, 24 * 1024);
+      const hostId = host(params.hostId), target = path(params.path, hostId), root = path(params.workspaceRoot, hostId);
+      const name = filename(params.name);
+      if (!name.trim() || Buffer.byteLength(name) > 255 || /[\x01-\x1f\x7f]/.test(name)) throw new Error('无效的文件名');
+      const destination = posix.join(dirname(target), name);
+      const keys = [target, destination].map(value => hostId + ':' + value);
+      if (keys.some(key => saving.has(key))) return fileJson(response, 409, { error: '文件正在保存或改名，请稍后重试。' });
+      keys.forEach(key => saving.add(key));
+      try {
+        const source = await workspaceFile(hostId, root, target);
+        if (target !== destination) {
+          const dest = posix.join(dirname(source), name);
+          // Linux mv -nT never replaces a destination or treats it as a
+          // directory. Some versions report a skipped move as success.
+          const command = `src=${quote(source)}; dst=${quote(dest)}; `
+            + 'test -f "$src" && test ! -L "$src" || exit 1; '
+            + 'if [ -e "$dst" ] || [ -L "$dst" ]; then printf exists; '
+            + 'elif mv -nT -- "$src" "$dst" && [ ! -e "$src" ] && [ ! -L "$src" ]; then printf renamed; '
+            + 'elif [ -e "$dst" ] || [ -L "$dst" ]; then printf exists; else exit 1; fi';
+          const result = hostId === 'local' ? (await runFile('/bin/sh', ['-c', command], { timeout: 10_000 })).stdout
+            : (await remote(hostId, command, 32)).toString();
+          if (result === 'exists') return fileJson(response, 409, { error: '这个目录已有同名文件或文件夹。' });
+          if (result !== 'renamed') throw new Error('主机未确认文件已改名');
+        }
+        return fileJson(response, 200, { path: destination, name });
+      } finally { keys.forEach(key => saving.delete(key)); }
+    }
     if (url.pathname === '/api/files/save' && request.method === 'POST') {
-      if (!request.headers['content-type']?.startsWith('application/json')) throw new Error('需要 JSON 文件保存请求');
-      let size = 0; const chunks: Buffer[] = [];
-      for await (const chunk of request) {
-        size += chunk.length;
-        if (size > Math.ceil(previewLimit / 3) * 4 + 65536) throw new Error('编辑文件超过10 MiB，请下载编辑副本');
-        chunks.push(chunk);
-      }
-      const params = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const params = await readFileJson(request, Math.ceil(previewLimit / 3) * 4 + 65536);
       const hostId = host(params.hostId), target = path(params.path, hostId);
       const expected = typeof params.expectedRevision === 'string' ? editableRevisions.get(params.expectedRevision) : undefined;
-      const conflict = () => {
-        response.writeHead(409, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify({ error: '源文件已变化或编辑版本已过期。请下载编辑副本，或重新载入源文件。' }));
-        return true;
-      };
+      const conflict = () => fileJson(response, 409, { error: '源文件已变化或编辑版本已过期。请下载编辑副本，或重新载入源文件。' });
       if (!expected || expected.hostId !== hostId || expected.target !== target || expected.expires < Date.now()) return conflict();
-      if (!/\.(xlsx|pptx)$/i.test(target)) throw new Error('只支持保存已打开的 XLSX 或 PPTX 文件');
+      if (!expected.text && !/\.(xlsx|pptx)$/i.test(target)) throw new Error('只支持保存已打开的 XLSX 或 PPTX 文件');
       const data = params.base64;
       if (typeof data !== 'string' || data.length % 4 || /[^A-Za-z0-9+/]/.test(data.replace(/={1,2}$/, ''))) throw new Error('无效的编辑文件内容');
       const bytesToSave = Buffer.from(data, 'base64');
-      if (!bytesToSave.length || bytesToSave.length > previewLimit) throw new Error('编辑文件超过10 MiB，请下载编辑副本');
+      if ((!expected.text && !bytesToSave.length) || bytesToSave.length > previewLimit) throw new Error('编辑文件超过10 MiB，请下载编辑副本');
+      if (expected.text && !isUtf8Text(bytesToSave)) throw new Error('只支持保存 UTF-8 文本');
       const key = hostId + ':' + target;
       if (saving.has(key)) return conflict();
       saving.add(key);
       try {
-        const metadata = await daemonMetadata(hostId, target);
-        if (!metadata.isFile || metadata.isSymlink) throw new Error('保存目标必须是普通文件');
-        if (digest(await bytes(hostId, target, previewLimit)) !== expected.digest) return conflict();
+        try {
+          if (expected.text) {
+            if (await workspaceFile(hostId, expected.text.root, target) !== expected.text.realPath) return conflict();
+          } else {
+            const metadata = await daemonMetadata(hostId, target);
+            if (!metadata.isFile || metadata.isSymlink) throw new Error('保存目标必须是普通文件');
+          }
+          const info = await metadata(hostId, target);
+          if (info.sizeBytes > previewLimit || digest(await bytes(hostId, target, previewLimit, info)) !== expected.digest) return conflict();
+        } catch (error) { if (missing(error)) return conflict(); throw error; }
         await options.request(hostId, 'fs/writeFile', { path: target, dataBase64: data }, true);
-        const next = revision(hostId, target, bytesToSave);
+        const next = revision(hostId, target, bytesToSave, expected.text);
         editableRevisions.delete(String(params.expectedRevision));
-        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify({ revision: next })); return true;
+        return fileJson(response, 200, { revision: next });
       } finally { saving.delete(key); }
     }
     if (['/api/files/download', '/api/files/content', '/api/files/html-preview'].includes(url.pathname) && ['GET', 'HEAD'].includes(request.method || '')) {
@@ -283,8 +335,15 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
       const content = url.pathname === '/api/files/content';
       const html = url.pathname === '/api/files/html-preview';
       if (html && !/\.html?$/i.test(target)) throw new Error('HTML 预览需要 .html 或 .htm 文件');
-      const maxBytes = content && url.searchParams.has('maxBytes') ? limit(Number(url.searchParams.get('maxBytes')), fileTransferLimit) : fileTransferLimit;
-      const info = await metadata(hostId, target);
+      const editing = content && url.searchParams.get('edit') === '1';
+      const maxBytes = editing ? previewLimit : content && url.searchParams.has('maxBytes') ? limit(Number(url.searchParams.get('maxBytes')), fileTransferLimit) : fileTransferLimit;
+      let editScope: { root: string; realPath: string } | undefined;
+      if (editing) {
+        const root = path(url.searchParams.get('workspaceRoot'), hostId);
+        editScope = { root, realPath: await workspaceFile(hostId, root, target) };
+      }
+      const info = await metadata(hostId, target).catch(error => { if (missing(error)) return null; throw error; });
+      if (!info) return fileJson(response, 404, { error: '文件不存在或已移动。' });
       const modified = info.mtimeMs > 0 && Number.isFinite(info.mtimeMs) ? { 'Last-Modified': new Date(info.mtimeMs).toUTCString() } : {};
       if (!info.isFile) throw new Error('路径不是普通文件');
       if (info.sizeBytes > maxBytes) {
@@ -297,12 +356,23 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
       if (request.method === 'HEAD') {
         response.writeHead(200, { 'Content-Length': info.sizeBytes, 'Cache-Control': 'no-store', ...modified }); response.end(); return true;
       }
+      // The Markdown reader needs a bounded, genuine prefix read on both hosts.
+      const range = content && !editing && /\.(?:md|markdown)$/i.test(target) && /^bytes=0-(\d+)$/.exec(request.headers.range ?? '');
+      const end = range ? Number(range[1]) : -1;
+      if (Number.isSafeInteger(end) && end >= 0 && end < 64 * 1024 && end + 1 < info.sizeBytes) {
+        const data = await prefix(hostId, target, end + 1);
+        if (data.length !== end + 1) throw new Error('文件读取期间大小变化，请重新打开');
+        response.writeHead(206, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Length': data.length,
+          'Content-Range': `bytes 0-${end}/${info.sizeBytes}`, 'Cache-Control': 'no-store', ...modified });
+        response.end(data); return true;
+      }
       const data = await bytes(hostId, target, maxBytes, info);
+      if (editing && (!isUtf8Text(data) || /\.(xlsx|pptx)$/i.test(target))) return fileJson(response, 415, { error: '这个文件不是可编辑的 UTF-8 文本。' });
       if (html) new TextDecoder('utf-8', { fatal: true }).decode(data);
       response.writeHead(200, { 'Content-Type': html ? 'text/html; charset=utf-8' : mediaType(target, data), 'Content-Length': data.length,
         'Cache-Control': 'no-store', ...modified,
-        ...(content && data.length <= previewLimit && /\.(xlsx|pptx)$/i.test(target)
-          ? { 'X-Yard-File-Revision': revision(hostId, target, data) } : {}),
+        ...(editScope || content && data.length <= previewLimit && /\.(xlsx|pptx)$/i.test(target)
+          ? { 'X-Yard-File-Revision': revision(hostId, target, data, editScope) } : {}),
         ...(html ? { 'Content-Security-Policy': htmlPolicy, 'X-Content-Type-Options': 'nosniff' }
           : { 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replaceAll("'", '%27') }) });
       response.end(data); return true;

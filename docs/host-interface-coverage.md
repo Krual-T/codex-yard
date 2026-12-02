@@ -54,6 +54,8 @@ The React workspace connects all 19 directive names in the pinned Codex `sdd`/`O
 
 App details use paginated `app/list`; plugins reuse `plugin/installed` and `plugin/read`, with installed summaries available when cloud access is disabled. MCP-resource links use `mcpServer/resource/read`. These reads and file previews retain the conversation's selected host. Skill and thread references reuse file previews and workspace navigation. Cloud Pages retain the original Open page fallback, and Sites references remain presentation-only mentions. These renderer integrations do not add cloud Pages/Sites account services or a template gallery backend.
 
+The React input connects `$` skills and `@` file/folder, chat, App, plugin, MCP resource and web-page discovery, plus scoped file/selection/browser actions. Native skill/App inputs and UTF-8 text elements survive submission and editing. Microphone dictation uses the visiting browser's speech recognition API; native audio files require advertised model support. See [input behavior and validation boundaries](composer-input.md).
+
 ## Remaining interfaces
 
 As of 2026-11-06, the original Scheduled page uses Yard-owned task storage and

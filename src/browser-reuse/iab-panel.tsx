@@ -1,9 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
+import { registerComposerWebReference, useComposerContext } from '../workspace/composer-context.tsx';
 import type { IabPanelRequest, IabPanelState } from './iab-protocol.ts';
+import { iabTabReference } from './iab-references.ts';
+
+function IabTabButton({ sessionId, tab, selected, choose }: {
+  sessionId: string; tab: IabPanelState['tabs'][number]; selected: boolean; choose(): void;
+}) {
+  const composer = useComposerContext();
+  const reference = iabTabReference(sessionId, tab), path = reference?.path, label = reference?.label;
+  const hostId = composer?.hostId, threadId = composer?.threadId;
+  useEffect(() => {
+    if (hostId && threadId && path && label) return registerComposerWebReference(hostId, threadId,
+      'iab:' + sessionId + ':' + tab.id, { kind: 'web', label, path });
+  }, [hostId, threadId, sessionId, tab.id, path, label]);
+  return <button type="button" aria-pressed={selected} title={tab.url} onClick={choose}>{tab.title || 'New tab'}</button>;
+}
 
 /** A view of the same tabs controlled by the original Browser plugin. Removing
  * this view stops polling; its pages and ongoing agent work belong to Yard. */
 export function IabBrowserPanel({ sessionId, request }: { sessionId: string; request(value: IabPanelRequest): Promise<IabPanelState> }) {
+  const composer = useComposerContext();
   const [state, setState] = useState<IabPanelState>({ tabs: [] }), [error, setError] = useState('');
   const [address, setAddress] = useState<string | undefined>(), [text, setText] = useState('');
   const pending = useRef(false), current = useRef({ sessionId, request });
@@ -31,10 +48,11 @@ export function IabBrowserPanel({ sessionId, request }: { sessionId: string; req
     return () => clearInterval(timer);
   }, [sessionId, run]);
   const selected = state.tabs.find(tab => tab.id === state.selectedTabId);
+  const selectedReference = selected && iabTabReference(sessionId, selected);
   return <section aria-label="Yard Browser" data-codex-character-input-boundary style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 8, padding: 8 }}>
     <nav aria-label="Browser tabs" style={{ display: 'flex', gap: 4, overflowX: 'auto' }}>
-      {state.tabs.map(tab => <button key={tab.id} type="button" aria-pressed={tab.id === state.selectedTabId} title={tab.url}
-        onClick={() => { setAddress(undefined); void run('select', { tabId: tab.id }); }}>{tab.title || 'New tab'}</button>)}
+      {state.tabs.map(tab => <IabTabButton key={tab.id} sessionId={sessionId} tab={tab} selected={tab.id === state.selectedTabId}
+        choose={() => { setAddress(undefined); void run('select', { tabId: tab.id }); }} />)}
       <button type="button" aria-label="New browser tab" onClick={() => { setAddress(undefined); void run('new'); }}>＋</button>
     </nav>
     <form style={{ display: 'flex', gap: 4 }} aria-label="Browser navigation" onSubmit={event => {
@@ -43,6 +61,8 @@ export function IabBrowserPanel({ sessionId, request }: { sessionId: string; req
       <button type="button" aria-label="Reload browser tab" disabled={!selected} onClick={() => { void run('reload', { tabId: selected?.id }); }}>↻</button>
       <input aria-label="Browser URL" value={address ?? selected?.url ?? ''} onChange={e => setAddress(e.target.value)} spellCheck={false} style={{ flex: 1, minWidth: 0 }} placeholder="https://example.com" />
       <button type="submit">Go</button>
+      {composer?.insertReference && <button type="button" aria-label="Add selected browser tab to chat" title="Add to chat"
+        disabled={!selectedReference} onClick={() => { if (selectedReference) composer.insertReference!(selectedReference); }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
       <button type="button" aria-label="Close browser tab" disabled={!selected} onClick={() => { void run('close', { tabId: selected?.id }); }}>×</button>
     </form>
     {error && <p role="alert">{error}</p>}

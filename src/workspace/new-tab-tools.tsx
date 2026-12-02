@@ -59,7 +59,7 @@ function menuItems(menu: HTMLElement) {
   return Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled'))
     .filter(item => item.closest('[role="menu"]') === menu);
 }
-function menuKeys(event: React.KeyboardEvent<HTMLElement>) {
+export function menuKeys(event: React.KeyboardEvent<HTMLElement>) {
   const items = menuItems(event.currentTarget);
   if (!items.length) return;
   const current = items.findIndex(item => item === document.activeElement);

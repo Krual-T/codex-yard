@@ -1,0 +1,16 @@
+.yard-file-context-menu {
+  position: fixed; inset: auto; margin: 0; min-width: min(180px, calc(100vw - 8px)); max-width: calc(100vw - 8px);
+  max-height: calc(100dvh - 8px); overflow: auto; padding: 4px; border: 0; border-radius: 20px; outline: none;
+  color: var(--color-text-primary); background: var(--color-surface-elevated-secondary);
+  font: var(--font-ui-size, 14px)/1.5 var(--font-ui-family, var(--font-sans-default));
+  box-shadow: 0 0 0 .5px var(--color-border-overlay), 0 4px 8px -2px rgb(0 0 0 / 10%);
+}
+.yard-file-context-menu button {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30.5625px; text-align: start;
+  padding: 6px; border-radius: 15px; font-size: 13px; font-weight: 430; line-height: 18.5625px; outline: none;
+}
+.yard-file-context-menu button:is(:hover, :focus-visible) { background: var(--color-background-primary-ghost-hover); }
+.yard-file-context-menu svg { flex: none; }
+.yard-file-context-error { position: fixed; z-index: 100; inset: auto 16px 16px auto; max-width: calc(100vw - 32px);
+  padding: 8px 12px; border: 1px solid var(--color-border-overlay); border-radius: 8px;
+  color: var(--color-text-primary); background: var(--color-surface); }

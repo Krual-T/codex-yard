@@ -12,7 +12,9 @@ import { record } from '../src/native/protocol.ts';
 import { createFakeCodex, fixtureThread, fixtureTurn, agentItem, NO_REPLY } from '../test/fake-codex.ts';
 
 const root = await mkdtemp('/tmp/yard-new-chat-');
-const output = resolve(process.env.AGENTS_NEW_CHAT_EVIDENCE ?? '.local/new-chat');
+const sourceWorkspace = process.argv.includes('--source');
+const realDaemon = !!process.env.AGENTS_TEST_CODEX_SOCKET;
+const output = resolve(process.env.AGENTS_NEW_CHAT_EVIDENCE ?? (sourceWorkspace ? '.local/new-chat-navigation' : '.local/new-chat'));
 const dataDir = join(root, 'data');
 await mkdir(dataDir);
 await mkdir(output, { recursive: true });
@@ -38,26 +40,140 @@ let releaseStart: () => void = () => {};
 const startGate = new Promise<void>(resolve => { releaseStart = resolve; });
 fake.handlers.set('thread/start', async (params, { message, send }) => {
   const fixturePrewarm = params.serviceName === 'yard-prewarm-fixture';
-  if (!fixturePrewarm) await startGate;
+  if (!fixturePrewarm && !sourceWorkspace) await startGate;
   const result = record(fake.defaultResult('thread/start', params));
   if (fixturePrewarm) record(result.thread).name = 'Private prewarm';
   send({ id: message.id, result });
   send({ method: 'thread/started', params: { thread: result.thread } });
   return NO_REPLY;
 });
+const rejectedPrompt = 'Rejected first message';
+if (sourceWorkspace && !realDaemon) fake.handlers.set('turn/start', params => {
+  const prompt = record((params.input as unknown[])[0]).text;
+  if (prompt === rejectedPrompt) throw new Error('Fixture rejected the first message.');
+  const result = fake.defaultResult('turn/start', params);
+  fake.threads.get(String(params.threadId))!.preview = String(prompt);
+  return result;
+});
 const app = await createNativeWorkbench({ port: 0, dataDir, workspace: root, socketPath: process.env.AGENTS_TEST_CODEX_SOCKET ?? fake.socketPath,
   codexHome: process.env.AGENTS_TEST_CODEX_HOME ?? join(root, 'codex'),
+  sourceWorkspace,
   hostCatalog: { hosts: [], projects: [], assignments: {} }, httpFetch: async () => new Response('Offline fixture', { status: 503 }) });
 const browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ?? join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'),
   headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 const checks: string[] = [], errors: string[] = [];
-const report: Record<string, unknown> = { checks, errors, renderer: '26.1013.40934', realDaemonUsed: !!process.env.AGENTS_TEST_CODEX_SOCKET };
+const report: Record<string, unknown> = { checks, errors, renderer: sourceWorkspace ? 'react-ts' : '26.1013.40934',
+  realDaemonUsed: realDaemon, cli: app.control.server?.userAgent };
 const background = process.env.AGENTS_NEW_CHAT_KEY === 'Control+Enter';
 let page: Page | undefined;
 let fixtureBridge: WebSocket | undefined;
-try {
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.on('pageerror', error => errors.push(error.message));
+async function verifySource(page: Page) {
+  const previous = '/local/' + id;
+  await page.route(/\/workbench-pinned-entry\.js|\/web-renderer-v\d+\/assets\/.*\.js$/, route => route.abort());
+  const firstTurns: Record<string, unknown>[] = [];
+  let holdStart: ((start: { id: string; release(): void }) => void) | undefined;
+  await page.routeWebSocket('**/native-host', socket => {
+    const backend = socket.connectToServer();
+    const startIds = new Set<string>();
+    socket.onMessage(bytes => {
+      const message = JSON.parse(String(bytes));
+      if (message.type === 'thread-prewarm-start' && message.request?.method === 'thread/start') startIds.add(message.request.id);
+      if (message.request?.method === 'turn/start') firstTurns.push(message.request.params);
+      backend.send(bytes);
+    });
+    backend.onMessage(bytes => {
+      const message = JSON.parse(String(bytes));
+      if (message.type === 'mcp-response' && startIds.delete(message.message?.id) && holdStart) {
+        holdStart({ id: message.message.result?.thread?.id, release: () => socket.send(bytes) });
+        holdStart = undefined;
+      } else socket.send(bytes);
+    });
+  });
+  const editor = page.locator('main [data-codex-composer="true"]');
+  const rows = page.locator('.yard-sidebar-project-container').filter({ has: page.getByRole('button', { name: 'New chat project', exact: true }) })
+    .locator('[data-app-action-sidebar-thread-row]');
+  const transcript = page.getByRole('region', { name: 'Conversation' });
+  const activeRoute = () => new URL(page.url()).searchParams.get('initialRoute') ?? new URL(page.url()).pathname;
+  const newChat = () => page.getByRole('button', { name: 'New chat', exact: true }).click();
+  const previousChat = () => page.locator('[data-app-action-sidebar-thread-row]').getByText('Previous chat', { exact: true }).first().click();
+  const waitForPrevious = () => transcript.getByText('Previous conversation response', { exact: true }).waitFor();
+  await page.goto(app.url + previous, { waitUntil: 'commit' });
+  await waitForPrevious();
+  const startSend = async (text: string) => {
+    let started: { id: string; release(): void } | undefined;
+    holdStart = start => { started = start; };
+    await editor.fill(text);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await transcript.getByText(text, { exact: true }).waitFor({ timeout: 5000 });
+    for (let attempt = 0; !started && attempt < 80; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(started?.id, 'backend must create a private thread');
+    assert.equal(firstTurns.some(turn => turn.threadId === started!.id), false, 'first message must still be waiting for thread/start');
+    return started;
+  };
+
+  await page.locator('[data-app-action-sidebar-project-row]').filter({ hasText: 'New chat project' }).hover();
+  await page.getByRole('button', { name: 'Start new chat in New chat project' }).click();
+  const prompt = 'First message sent before switching chats';
+  const nextDraft = 'Unsent draft typed during the first send';
+  const send = await startSend(prompt);
+  await editor.fill(nextDraft);
+  await previousChat();
+  await waitForPrevious();
+  assert.equal(activeRoute(), previous);
+  send.release();
+  await rows.getByText(prompt, { exact: true }).waitFor({ timeout: 6000 });
+  assert.equal(activeRoute(), previous, 'a late send must not steal navigation');
+  assert.equal(firstTurns.filter(turn => turn.threadId === send.id).length, 1);
+  await newChat();
+  await editor.getByText(nextDraft, { exact: true }).waitFor();
+  assert.equal((await editor.innerText()).trim(), nextDraft);
+  await rows.getByText(prompt, { exact: true }).click();
+  await transcript.getByText(prompt, { exact: true }).waitFor();
+  assert.equal(await transcript.getByText(prompt, { exact: true }).count(), 1);
+  await page.reload();
+  await rows.getByText(prompt, { exact: true }).waitFor();
+  await transcript.getByText(prompt, { exact: true }).waitFor();
+  checks.push('Switch during thread/start: one first turn, sidebar row survives reload, selection and next draft are preserved');
+
+  await newChat();
+  const reentryPrompt = 'First message still sending on return to New chat';
+  const reentry = await startSend(reentryPrompt);
+  await previousChat();
+  await waitForPrevious();
+  await newChat();
+  await transcript.getByText(reentryPrompt, { exact: true }).waitFor();
+  assert.equal(await editor.count(), 0, 'a new editor must not restore an in-flight message as an unsent draft');
+  reentry.release();
+  await rows.getByText(reentryPrompt, { exact: true }).waitFor();
+  await editor.waitFor();
+  assert.equal(activeRoute(), '/', 'returning to New chat does not transfer navigation to the previous send');
+  assert.equal((await editor.innerText()).trim(), '', 'accepted input must not reappear as a draft');
+  assert.equal(firstTurns.filter(turn => turn.threadId === reentry.id).length, 1);
+  checks.push('Returning to New chat while a send is pending cannot reload the sent text as a draft');
+
+  if (!realDaemon) {
+    const rejected = await startSend(rejectedPrompt);
+    await previousChat();
+    await waitForPrevious();
+    rejected.release();
+    await page.getByRole('alert').filter({ hasText: 'Could not send the first message' }).waitFor();
+    assert.equal(activeRoute(), previous);
+    await newChat();
+    await editor.getByText(rejectedPrompt, { exact: true }).waitFor();
+    assert.equal(firstTurns.filter(turn => turn.threadId === rejected.id).length, 1, 'no automatic retry on rejection');
+    checks.push('A confirmed rejection after switching reports failure and restores the original prompt');
+  }
+
+  const foregroundPrompt = 'First message sent without switching';
+  const foreground = await startSend(foregroundPrompt);
+  foreground.release();
+  await page.waitForURL(url => url.searchParams.get('initialRoute') === '/local/' + foreground.id);
+  await transcript.getByText(foregroundPrompt, { exact: true }).waitFor();
+  assert.equal(firstTurns.filter(turn => turn.threadId === foreground.id).length, 1);
+  checks.push('Without switching, a successful first send opens the new chat and shows the user message');
+}
+
+async function verifyPinned(page: Page) {
   await page.addLocatorHandler(page.getByRole('button', { name: /^(Continue with current model|继续使用当前模型)$/ }), async button => { await button.click(); });
   let submittedThread: string | undefined;
   page.on('websocket', socket => socket.on('framesent', frame => {
@@ -130,6 +246,12 @@ try {
   await page.screenshot({ path: join(output, 'sent.png') });
   checks.push(background ? 'Ctrl+Enter sends a new task in the background while keeping the new-chat composer open'
     : 'Sending the first message selects the new conversation and displays its user message before a model response');
+}
+
+try {
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', error => errors.push(error.message));
+  await (sourceWorkspace ? verifySource(page) : verifyPinned(page));
   assert.deepEqual(errors, []);
   report.ok = true;
 } catch (error) {

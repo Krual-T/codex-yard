@@ -5,11 +5,13 @@ import { record } from '../native/protocol.ts';
 import { readTurnActivity } from './host.ts';
 import { MessageBody } from './message-body.tsx';
 import { MessageCopy } from './message-copy.tsx';
+import { MessageActions } from './message-actions.tsx';
 import { McpCallOutput } from './mcp-call-output.tsx';
 import { McpAppCard } from './mcp-app.tsx';
 import { mcpAppUri } from './mcp-app-model.ts';
 import { WorkspaceOutputLinks } from './message-markdown.tsx';
-import { outputFromLink } from './output-types.ts';
+import { citationFile } from './message-directives.ts';
+import { useFileContextMenu } from './file-context-menu.tsx';
 import { AgentLink, collectTurnAgents, emptySubagents, receivers, subagentTitle, type OpenSubagent } from './turn-agents.tsx';
 import type { Elicitation } from './turn-elicitation.tsx';
 import { insertRequestActivity, isPendingActivity, isRequestActivity, readRequestActivity, subscribeRequestActivity } from './turn-request-activity.ts';
@@ -347,12 +349,16 @@ function SummaryCaption({ item }: { item: ThreadItemSummary }) {
   return <Suspense fallback={<ActivityShimmer text="Thinking" />}><SummaryHeading summary={summary} /></Suspense>;
 }
 
-function ReadFileRow({ path, name }: { path: string; name: string }) {
+function ReadFileRow({ path, name, cwd }: { path: string; name: string; cwd?: string }) {
   const workspace = useContext(WorkspaceOutputLinks);
-  const file = workspace && outputFromLink(path, workspace.cwd);
+  const menu = useFileContextMenu();
+  const file = workspace && citationFile({ path }, cwd || workspace.cwd);
+  const actions = file && workspace ? { file, hostId: workspace.hostId ?? 'local', open: () => workspace.open(file),
+    reveal: workspace.reveal ? () => workspace.reveal!(file) : undefined } : undefined;
   return <div className="yard-source-activity-search">
-    <WorkspaceIcon name="toolRead" /><span>Read {file && workspace ? <button type="button" title={path}
-      className="yard-source-activity-file-link" onClick={() => workspace.open(file)}>{name}</button> : name}</span>
+    <WorkspaceIcon name="toolRead" /><span>Read {actions ? <button type="button" data-message-hint={actions.file.path}
+      className="yard-source-activity-file-link" aria-description={actions.file.path} aria-haspopup="menu" onClick={actions.open}
+      onContextMenu={event => menu(event, actions)} onKeyDown={event => menu(event, actions)}>{name}</button> : name}</span>
   </div>;
 }
 
@@ -360,7 +366,7 @@ function ActivityTool({ item, onInspect }: { item: ThreadItemSummary; onInspect(
   const heading = toolHeading(item);
   const action = item.type === 'commandExecution' ? commandAction(item) : undefined;
   if (item.status === 'completed' && action?.type === 'read' && typeof action.name === 'string' && typeof action.path === 'string') {
-    return <ReadFileRow name={action.name} path={action.path} />;
+    return <ReadFileRow name={action.name} path={action.path} cwd={typeof item.cwd === 'string' ? item.cwd : undefined} />;
   }
   if (item.type === 'webSearch') return <div className="yard-source-activity-search">{heading.icon}<span>{heading.title}</span></div>;
   const inspectable = item.type === 'commandExecution' || item.type === 'mcpToolCall';
@@ -436,9 +442,9 @@ function ActivityGroup({ items, phase, thinkingCaption, onInspect }: {
     return <ActivityTool item={first} onInspect={onInspect} />;
   }
   return <ActivityDetails {...heading} openTitle={undefined} grouped={items.length > 1 && phase === 'summary'}>
-    {() => <div className="yard-source-live-activity vertical-scroll-fade-mask">
+    {() => <MessageActions className="yard-source-live-activity vertical-scroll-fade-mask" tooltipClassName="yard-source-path-tooltip">
       <ActivityToolRows items={items} onInspect={onInspect} />
-    </div>}
+    </MessageActions>}
   </ActivityDetails>;
 }
 

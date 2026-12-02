@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { outputPreview, type OutputFile } from './output-types.ts';
 import { WorkspaceFileTree, workspaceRelativePath } from './workspace-file-tree.tsx';
-import { WorkspaceIcon } from './workspace-icon.tsx';
 
 export function FilePathBreadcrumb({ root, file, hostId, openFile }: {
   root: string; file: OutputFile; hostId: string; openFile(file: OutputFile): void;
@@ -33,7 +32,7 @@ export function FilePathBreadcrumb({ root, file, hostId, openFile }: {
             if (opened?.path === crumb.path) panel.current?.hidePopover();
             else setOpened({ ...crumb, trigger: event.currentTarget });
           }}>{crumb.label}</button>
-        {index < crumbs.length - 1 && <WorkspaceIcon name="toolChevron" size={12} />}
+        {index < crumbs.length - 1 && <span aria-hidden="true">/</span>}
       </li>)}</ol>
     </nav>
     <div ref={panel} id={id} popover="auto" role="dialog" aria-label="Browse folder" tabIndex={-1}

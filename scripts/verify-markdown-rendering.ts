@@ -1,10 +1,10 @@
 // Disposable protocol fixtures; run under /tmp/agents-workbench-heavy.lock.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium } from 'playwright-core';
+import { chromium, type Locator } from 'playwright-core';
 import { createNativeWorkbench } from '../src/native/server.ts';
 import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/fake-codex.ts';
 import { fileDaemonFixture } from '../test/file-daemon-fixture.ts';
@@ -12,6 +12,7 @@ import { networkScopeKey } from '../src/workspace/document-network-model.ts';
 
 const reference = process.argv.includes('--reference');
 const probe = process.argv.includes('--probe');
+const diagramOnly = process.argv.includes('--diagram-only');
 const viewportWidth = Number(process.argv.find(value => value.startsWith('--width='))?.slice('--width='.length)
   ?? (process.argv.includes('--narrow') ? 390 : 1440));
 const narrow = viewportWidth < 768;
@@ -31,6 +32,7 @@ const markdownDocument = '---\ntitle: Metadata fixture\ntags: [one, two]\nauthor
   + '# Preview heading\n\n**Preview bold**\n\n' + superscripts + '\n\n' + table + '\n\n![Local picture](./picture.svg)\n\n```mermaid\n' + diagram + '\n```';
 await writeFile(join(root, 'report.md'), markdownDocument);
 await writeFile(join(root, 'linked.md'), '# Linked document\n\n[Back](./report.md)');
+await writeFile(join(root, 'example.ts'), 'const answer = 42;\n');
 await mkdir(join(root, 'notes'));
 await mkdir(join(root, 'empty'));
 await writeFile(join(root, 'notes', 'intro.md'), '---\ntags: [graph]\nsources:\n  - resource: ./target.markdown\n---\n# Entry note\n\n[[dest]] [Missing](./missing.md)');
@@ -42,7 +44,7 @@ const answer = ['# Rendering fixture', 'A &amp; B<br>Next line.', superscripts, 
   '```ts\nconst answer = 42;\n```', '```mermaid\n' + diagram + '\n```',
   '```html\n<h1>Inline HTML</h1><button onclick="this.textContent=\'Clicked\'">Click code</button>\n```', '\\(x^2\\)\n\n\\[\\frac{1}{2}\\]',
   '[Open Markdown](./report.md)\n\n[Open HTML](./page.html)',
-  ...(!reference ? ['[Markdown line](./report.md:3)\n\n[Markdown range](./report.md#L11-L13)'] : []),
+  ...(!reference ? ['[Open TS source](./example.ts)\n\n[Markdown line](./report.md:3)\n\n[Markdown range](./report.md#L11-L13)'] : []),
   ...(!reference ? ['![Temporary preview](' + originalPath + ')',
     '[Open temporary original](' + originalPath + ')',
     '[Open file URL original](' + pathToFileURL(originalPath).href + ')',
@@ -72,11 +74,26 @@ const browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_
   join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 const page = await browser.newPage({ viewport: { width: viewportWidth, height: narrow ? 844 : 1000 },
   colorScheme: narrow ? 'dark' : 'light', reducedMotion: 'reduce' });
+await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 page.setDefaultTimeout(10_000);
 const errors: string[] = [], checks: string[] = [];
 const consoleErrors: string[] = [];
 const navigations: string[] = [];
 const report: Record<string, unknown> = { reference, narrow, viewportWidth, errors, checks, consoleErrors };
+const legacyMarkdownRequests: string[] = [];
+const markdownResponses = new Map<string, number>();
+if (!reference) {
+  await page.route(url => url.origin === app.url &&
+    /^\/web-renderer-v\d+\/assets\/(?:highlight-code-|mermaid[.-]|chatgpt-mermaid-preview-actions-|katex-|KaTeX_)/i.test(url.pathname), async route => {
+    legacyMarkdownRequests.push(new URL(route.request().url()).pathname);
+    await route.abort('blockedbyclient');
+  });
+  page.on('response', response => {
+    const url = new URL(response.url());
+    if (url.origin === app.url && url.pathname.startsWith('/source-markdown/')) markdownResponses.set(url.pathname, response.status());
+  });
+  report.legacyMarkdownRequests = legacyMarkdownRequests;
+}
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 1000)); });
 page.on('framenavigated', frame => { if (frame !== page.mainFrame()) navigations.push(frame.url()); });
@@ -84,7 +101,7 @@ const transcript = page.getByRole('region', { name: 'Conversation', exact: true 
 const route = app.url + '/?initialRoute=' + encodeURIComponent('/local/' + id);
 async function openChat() {
   await page.goto(route, { waitUntil: 'commit' });
-  if (reference) {
+  if (reference && !narrow) {
     await page.locator('#app-shell-sidebar').getByRole('button', { name: 'Markdown rendering fixture', exact: true }).first().waitFor({ timeout: 40_000 });
     for (const button of await page.getByRole('button', { name: /^Close (?:page.html|report.md) tab$/ }).all()) {
       if (await button.isVisible()) await button.click();
@@ -93,8 +110,117 @@ async function openChat() {
   }
   await transcript.getByRole('heading', { name: 'Rendering fixture' }).waitFor({ timeout: 40_000 });
 }
-try {
+
+async function captureFlowchart() {
+  const diagram = transcript.getByRole('img', { name: 'Mermaid diagram', exact: true });
+  const graph = reference ? diagram : diagram.locator('svg');
+  await graph.waitFor();
+  if (diagramOnly) await writeFile(join(output, 'diagram.svg'), await graph.evaluate(element => element.outerHTML));
+  report.flowchart = await graph.evaluate(element => {
+    const { width, height } = element.getBoundingClientRect();
+    const nodes = [...element.querySelectorAll('g.node')].map(node => {
+      const rect = node.querySelector('rect')!;
+      const text = node.querySelector('text')!;
+      const shape = getComputedStyle(rect);
+      const label = getComputedStyle(text);
+      return { transform: node.getAttribute('transform'), fill: shape.fill, stroke: shape.stroke,
+        radius: rect.getAttribute('rx') ?? shape.rx, height: rect.getAttribute('height'),
+        font: label.fontFamily, size: label.fontSize, weight: label.fontWeight, text: label.fill };
+    });
+    const path = element.querySelector('path.flowchart-link[data-edge]')!;
+    const arrow = element.querySelector('marker[id$="-pointEnd"] path')!;
+    return { width, height, viewBox: element.getAttribute('viewBox'), nodes,
+      path: path.getAttribute('d'), line: getComputedStyle(path).stroke,
+      arrow: arrow.getAttribute('d'), arrowFill: getComputedStyle(arrow).fill };
+  });
+  await graph.screenshot({ path: join(output, 'diagram.png'), animations: 'disabled' });
+  const match = process.env.AGENTS_FLOWCHART_REFERENCE;
+  if (!reference && match) {
+    const expected = JSON.parse(await readFile(match, 'utf8'));
+    assert.equal(expected.reference && expected.ok && expected.viewportWidth === viewportWidth, true);
+    assert.deepEqual(report.flowchart, expected.flowchart);
+    checks.push('Flowchart geometry and styles match the App reference');
+  }
+  return graph;
+}
+
+async function captureDiagramSurface(graph: Locator) {
+  const block = graph.locator('xpath=ancestor::*[@data-wide-markdown-block-kind="mermaid" or @data-mermaid-block][1]');
+  await block.scrollIntoViewIfNeeded();
+  await page.mouse.move(viewportWidth / 2, 6);
+  report.diagramSurface = await block.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const box = (child: Element) => {
+      const rect = child.getBoundingClientRect();
+      const style = getComputedStyle(child);
+      return { x: rect.x - bounds.x, y: rect.y - bounds.y, width: rect.width, height: rect.height,
+        background: style.backgroundColor, border: style.borderTopWidth, radius: style.borderRadius, color: style.color,
+        opacity: style.opacity };
+    };
+    const svg = element.querySelector('svg.flowchart')!;
+    const actions = element.querySelector('[data-block-actions], [data-mermaid-actions], [data-code-block-controls]');
+    let parent: Element | null = element;
+    while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement;
+    return { block: box(element), graph: box(svg), actions: actions && box(actions),
+      backgrounds: { surface: parent && getComputedStyle(parent).backgroundColor, page: getComputedStyle(document.body).backgroundColor },
+      buttons: [...element.querySelectorAll('button')].filter(button => button.getClientRects().length > 0).map(button => ({
+        label: button.getAttribute('aria-label') ?? button.textContent, ...box(button),
+      })) };
+  });
+  await block.screenshot({ path: join(output, 'mermaid-default.png'), animations: 'disabled' });
+  await block.hover();
+  await block.screenshot({ path: join(output, 'mermaid-hover.png'), animations: 'disabled' });
+  const options = block.getByRole('button', { name: 'Diagram options', exact: true });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await options.click();
+  const menu = page.getByRole('menu', { name: 'Diagram options', exact: true });
+  await menu.waitFor();
+  report.diagramMenu = await menu.ariaSnapshot();
+  await menu.screenshot({ path: join(output, 'mermaid-options.png') });
+  await menu.getByRole('menuitem', { name: 'Copy as code', exact: true }).click();
+  await page.waitForFunction(async code => (await navigator.clipboard.readText()) === code, diagram);
+  report.diagramClipboard = await page.evaluate(() => navigator.clipboard.readText());
+  if (!reference) {
+    await options.click();
+    const download = page.waitForEvent('download');
+    await menu.getByRole('menuitem', { name: 'Download image', exact: true }).click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), 'mermaid-diagram.png');
+    await file.saveAs(join(output, 'mermaid-diagram.png'));
+    const png = await readFile(join(output, 'mermaid-diagram.png'));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    report.diagramDownload = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+    checks.push('Diagram options copy the Mermaid code and download a PNG');
+  }
+  await block.getByRole('button', { name: 'Expand diagram', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Image preview', exact: true });
+  await dialog.waitFor();
+  const preview = dialog.locator('img, svg.flowchart').first();
+  await preview.evaluate(element => element instanceof HTMLImageElement ? element.decode() : undefined);
+  report.diagramDialog = await dialog.ariaSnapshot();
+  await page.screenshot({ path: join(output, 'mermaid-expanded.png'), animations: 'disabled' });
+  if (!reference) {
+    const width = await preview.evaluate(element => element.getBoundingClientRect().width);
+    await dialog.getByRole('button', { name: 'Zoom in image', exact: true }).click();
+    assert.ok(await preview.evaluate(element => element.getBoundingClientRect().width) > width);
+  }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  checks.push('Expand diagram opens the image preview and Escape closes it');
+}
+
+async function run() {
   await openChat();
+  if (diagramOnly) {
+    await captureDiagramSurface(await captureFlowchart());
+    assert.deepEqual(errors, []);
+    if (!reference) {
+      assert.deepEqual(consoleErrors, []);
+      assert.deepEqual(legacyMarkdownRequests, []);
+    }
+    checks.push('The conversation flowchart renders with its node and edge styles');
+    return;
+  }
   if (!reference && !probe) {
     const inline = transcript.getByRole('img', { name: 'Temporary preview', exact: true });
     await inline.scrollIntoViewIfNeeded();
@@ -140,12 +266,29 @@ try {
       const bounds = element.getBoundingClientRect(); return bounds.width >= 12 && bounds.height >= 12;
     }));
     assert.ok(await transcript.locator('.katex').count() >= 2);
-    if (!reference) assert.ok(await page.evaluate(async () => (await document.fonts.load('16px KaTeX_Main')).length > 0));
+    if (!reference) assert.ok(await page.evaluate(async () => (await document.fonts.load('16px YardKaTeX_Main')).length > 0));
     await transcript.locator(reference ? '[data-code-block-source]' : '[data-code-block-source] .hljs-keyword').first().waitFor();
-    const diagram = transcript.getByRole('img', { name: 'Mermaid diagram', exact: true });
-    await (reference ? diagram : diagram.locator('svg')).waitFor();
+    const graph = await captureFlowchart();
     checks.push('Entities, line breaks, task lists, code, Mermaid and inline/block math render');
+    const code = transcript.locator('[data-code-block-source]').filter({ hasText: 'const answer = 42;' });
+    const formula = transcript.locator('[data-math-source="x^2"] .katex').first();
+    report.richContent = await Promise.all([code, formula, graph].map(locator => locator.evaluate(element => {
+      const style = getComputedStyle(element), { width, height } = element.getBoundingClientRect();
+      const accent = element.querySelector('.hljs-keyword, g.node rect');
+      return { width, height, font: style.fontFamily, size: style.fontSize, color: style.color,
+        ...(accent ? { accent: getComputedStyle(accent).color, fill: getComputedStyle(accent).fill } : {}) };
+    })));
+    for (const [name, locator] of [['code', code], ['formula', formula]] as const) {
+      await locator.screenshot({ path: join(output, name + '.png'), animations: 'disabled' });
+    }
     if (!reference) {
+      await transcript.getByText('Open TS source', { exact: true }).click();
+      const source = page.getByRole('region', { name: 'File source editor', exact: true });
+      const keyword = source.locator('.cm-line span').filter({ hasText: /^const$/ }).first();
+      await keyword.waitFor();
+      assert.notEqual(await keyword.evaluate(node => getComputedStyle(node).color), await source.evaluate(node => getComputedStyle(node).color));
+      await page.getByRole('button', { name: 'Close example.ts tab', exact: true }).click();
+      checks.push('Code blocks and the editable text file preview use standalone syntax highlighters');
       assert.deepEqual(await transcript.locator('sup').allTextContents(), ['2', '3']);
       assert.ok(await transcript.locator('sup').first().evaluate(element => {
         const style = getComputedStyle(element), parent = getComputedStyle(element.parentElement!);
@@ -242,17 +385,20 @@ try {
       await transcript.getByRole('button', { name: label, exact: true }).click();
       const preview = page.getByRole('region', { name: 'File preview', exact: true });
       const modes = preview.locator('.yard-file-toolbar');
-      const selected = preview.locator('.yard-source-text-viewer:visible [data-selected-line="true"]');
-      await preview.locator(`.yard-source-text-viewer:visible [data-source-line="${line}"][data-selected-line="true"]`).waitFor();
-      assert.equal(await selected.count(), endLine - line + 1);
+      const content = preview.locator('.cm-content[contenteditable=true]:visible');
+      await content.waitFor();
+      const selectedText = markdownDocument.split('\n').slice(line - 1, endLine).join('\n');
+      await content.focus(); await content.press('Control+c');
+      await page.waitForFunction(expected => navigator.clipboard.readText().then(value => value === expected), selectedText);
       assert.equal(await modes.getByRole('button', { name: 'View preview', exact: true }).isVisible(), true);
       await modes.getByRole('button', { name: reference ? '预览' : 'View preview', exact: true }).click();
       await preview.getByRole('heading', { name: 'Preview heading', exact: true }).waitFor();
-      await preview.locator('strong').getByText('Preview bold', { exact: true }).waitFor();
-      assert.equal(await preview.locator('.yard-source-text-viewer:visible').count(), 0);
+      const bold = preview.getByText('Preview bold', { exact: true });
+      await bold.waitFor();
+      assert.equal(await bold.evaluate(node => getComputedStyle(node).fontWeight), '600');
       await modes.getByRole('button', { name: reference ? '源码' : 'View source', exact: true }).click();
-      await preview.locator(`.yard-source-text-viewer:visible [data-source-line="${line}"][data-selected-line="true"]`).waitFor();
-      assert.equal(await selected.count(), endLine - line + 1);
+      await content.focus(); await content.press('Control+c');
+      await page.waitForFunction(expected => navigator.clipboard.readText().then(value => value === expected), selectedText);
       await modes.getByRole('button', { name: reference ? '预览' : 'View preview', exact: true }).click();
       await preview.getByRole('heading', { name: 'Preview heading', exact: true }).waitFor();
     }
@@ -281,8 +427,10 @@ try {
     await page.getByRole('region', { name: 'File preview', exact: true }).getByRole('img', { name: 'Mermaid diagram', exact: true }).locator('svg').waitFor();
     const modes = page.getByRole('region', { name: 'File preview', exact: true }).locator('.yard-file-toolbar');
     await modes.getByRole('button', { name: reference ? '源码' : 'View source', exact: true }).click();
-    await page.locator('.yard-source-file-text:visible').getByText(/# Preview heading/).waitFor();
-    assert.equal((await page.locator('.yard-source-file-text:visible .yard-source-line-content').allTextContents()).join('').replace(/\n$/, ''), markdownDocument);
+    const content = page.locator('.yard-file-editor:visible .cm-content[contenteditable=true]');
+    await content.waitFor();
+    await content.press('Control+a'); await content.press('Control+c');
+    await page.waitForFunction(expected => navigator.clipboard.readText().then(value => value === expected), markdownDocument);
     await modes.getByRole('button', { name: reference ? '预览' : 'View preview', exact: true }).click();
     await page.getByRole('heading', { name: 'Preview heading', exact: true }).waitFor();
     checks.push('Files opened through the right-side file browser share rich Markdown and source modes');
@@ -319,7 +467,13 @@ try {
     assert.deepEqual({ ...(report.fileTree as object), font: undefined }, { font: undefined, size: '13px', weight: '400', height: 28, gap: '5px', shadow: true });
     const toggle = page.getByRole('button', { name: 'Toggle file tree', exact: true });
     // Captured from the pinned App in light and dark appearance; dark blue is lighter.
-    assert.equal(await toggle.evaluate(element => getComputedStyle(element).color), narrow ? 'rgb(131, 195, 255)' : 'rgb(51, 156, 255)');
+    const selectedColor = await toggle.evaluate(element => {
+      // Chromium can serialize an equivalent mixed color as color(srgb ...).
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d')!; context.fillStyle = getComputedStyle(element).color;
+      context.fillRect(0, 0, 1, 1); return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    });
+    assert.deepEqual(selectedColor, narrow ? [131, 195, 255] : [51, 156, 255]);
     const directoryIcon = fileTree.getByRole('treeitem', { name: 'notes', exact: true }).locator('[data-item-section="icon"] svg');
     assert.deepEqual(await directoryIcon.evaluate(icon => ({ width: icon.getAttribute('width'), height: icon.getAttribute('height'),
       symbol: icon.querySelector('use')?.getAttribute('href') })), { width: '12', height: '12', symbol: '#chevron-down-md-light-12' });
@@ -507,6 +661,18 @@ try {
     assert.deepEqual(errors, []);
     if (!reference) assert.deepEqual(consoleErrors, []);
   }
+  if (!reference && !probe) {
+    assert.deepEqual(legacyMarkdownRequests, []);
+    for (const pattern of [/\/code-highlight-/, /\/katex-[a-z\d]+\.js$/i, /\/katex-style-/, /\/fonts\/KaTeX_/, /\/mermaid-/]) {
+      assert.ok([...markdownResponses].some(([path, status]) => pattern.test(path) && status === 200), 'Missing published Markdown asset: ' + pattern);
+    }
+    assert.ok([...markdownResponses.values()].every(status => status === 200 || status === 304));
+    checks.push('Standalone engines, CSS and fonts succeed with all replaced App assets blocked');
+  }
+}
+
+try {
+  await run();
   report.ok = true;
 } catch (error) {
   report.ok = false; report.failure = String(error); process.exitCode = 1;
@@ -514,6 +680,7 @@ try {
   report.frames = await Promise.all(page.frames().map(async frame => ({ url: frame.url(), body: await frame.locator('body').innerText().catch(String) })));
   await page.screenshot({ path: join(output, 'failure.png') });
 } finally {
+  if (!reference) report.markdownResponses = Object.fromEntries(markdownResponses);
   await writeFile(join(output, 'page.txt'), await page.locator('body').ariaSnapshot());
   await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
   await browser.close(); await app.close(); await fake.close();

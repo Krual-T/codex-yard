@@ -1,6 +1,7 @@
 .yard-source-attachment-open { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
 .yard-source-attachment-open:hover { background: var(--alpha-5); }
 .yard-source-attachment-open:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -2px; }
+.yard-source-attachment > .yard-source-attachment-remove { z-index: 3; }
 .yard-source-attachment-file-download {
   position: absolute; z-index: 2; inset: auto 2px 2px auto; display: grid; place-items: center;
   width: 24px; height: 24px; border-radius: 6px; background: var(--color-surface); color: var(--color-text-secondary);
@@ -21,3 +22,18 @@
 .yard-source-attachment-dialog header > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yard-source-attachment-dialog header :is(a, button) { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; }
 .yard-source-attachment-dialog header :is(a, button):hover { background: var(--color-background-primary-ghost-hover); }
+.yard-source-image-attachment { position: relative; display: flex; flex: none; width: 122px; height: 122px; }
+.yard-source-image-attachment-preview {
+  position: relative; display: block; width: 100%; height: 100%; overflow: hidden; border-radius: 16px;
+  background: var(--color-background-secondary); box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.yard-source-image-attachment-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.yard-source-image-attachment-preview::after { position: absolute; inset: 0; content: ''; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--color-border); pointer-events: none; }
+.yard-source-image-attachment-preview:is(:hover, :focus-visible)::after { background: var(--alpha-5); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.yard-source-image-attachment-preview:focus-visible { outline: 2px solid var(--color-ring); outline-offset: -2px; }
+.yard-source-image-attachment-retry { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; border-radius: 16px; background: var(--color-surface); font-size: 12px; }
+.yard-source-image-attachment > .yard-source-attachment-remove { z-index: 2; }
+.yard-source-image-attachment > .yard-source-attachment-remove:hover { opacity: .8; }
+@media (hover: hover) {
+  .yard-source-image-attachment:not(:hover, :focus-within) > .yard-source-attachment-remove { opacity: 0; pointer-events: none; }
+}

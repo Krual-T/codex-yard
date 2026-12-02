@@ -1,0 +1,110 @@
+.yard-mermaid-block {
+  --diagram-surface: #fff;
+  --diagram-menu-surface: #fff;
+  --diagram-foreground: #1a1c1f;
+  --diagram-muted: rgb(26 28 31 / 0.494);
+  --diagram-border: rgb(0 0 0 / 0.1);
+  --diagram-hover: rgb(0 0 0 / 0.06);
+  position: relative;
+  isolation: isolate;
+}
+
+html[data-theme="dark"] .yard-mermaid-block {
+  --diagram-surface: #181818;
+  --diagram-menu-surface: #2b2b2b;
+  --diagram-foreground: #dfdfdf;
+  --diagram-muted: rgb(255 255 255 / 0.498);
+  --diagram-border: rgb(255 255 255 / 0.1);
+  --diagram-hover: rgb(255 255 255 / 0.08);
+}
+
+.yard-mermaid-preview {
+  display: grid;
+  place-items: center;
+  min-block-size: 240px;
+  overflow: hidden;
+}
+
+.yard-source-mermaid { max-inline-size: 100%; min-inline-size: 0; direction: ltr; }
+.yard-source-mermaid > svg { display: block; max-inline-size: 100%; block-size: auto; }
+
+.yard-mermaid-actions {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--diagram-surface);
+  color: var(--diagram-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.yard-mermaid-block:hover > .yard-mermaid-actions,
+.yard-mermaid-actions:is(:focus-within, [data-open="true"]) { opacity: 1; pointer-events: auto; }
+
+@media (pointer: coarse), (hover: none) {
+  .yard-mermaid-actions { opacity: 1; pointer-events: auto; }
+}
+
+.yard-mermaid-actions button {
+  box-sizing: border-box;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.yard-mermaid-actions > button {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 9999px;
+}
+
+.yard-mermaid-actions button:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+  background-color: var(--diagram-hover);
+  color: var(--diagram-foreground);
+}
+
+.yard-mermaid-actions button:focus-visible { outline: 2px solid #339cff; outline-offset: -2px; }
+.yard-mermaid-actions button:disabled { cursor: default; opacity: 0.4; }
+
+.yard-mermaid-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  inline-size: 160px;
+  padding: 4px;
+  border: 1px solid var(--diagram-border);
+  border-radius: 16px;
+  background: var(--diagram-menu-surface);
+  color: var(--diagram-foreground);
+  font: 13px/20px system-ui, sans-serif;
+  user-select: none;
+}
+
+.yard-mermaid-menu > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  text-align: start;
+}
+
+.yard-mermaid-menu > button > svg { flex: none; color: var(--diagram-muted); }
+.yard-mermaid-menu[popover]:not(:popover-open) { display: none; }
+
+@media print {
+  .yard-mermaid-actions { display: none; }
+}

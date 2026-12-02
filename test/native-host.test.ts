@@ -335,7 +335,11 @@ test('the renderer file endpoints browse and read real bytes, preserve empty dir
   assert.equal((await fetch(h.app.url + '/api/files/content?' + contentQuery)).status, 413);
   contentQuery.set('maxBytes', '-1');
   assert.equal((await fetch(h.app.url + '/api/files/content?' + contentQuery)).status, 400);
-  const invalidContent: Record<string, string>[] = [{ path: empty }, { path: join(root, 'missing') }, { path: text, hostId: 'unknown' }];
+  for (const method of ['HEAD', 'GET']) {
+    assert.equal((await fetch(h.app.url + '/api/files/content?' + new URLSearchParams({ path: join(root, 'missing') }), { method })).status, 404);
+    assert.equal((await fetch(h.app.url + '/api/files/content?' + new URLSearchParams({ path: text }), { method })).status, 200);
+  }
+  const invalidContent: Record<string, string>[] = [{ path: empty }, { path: text, hostId: 'unknown' }];
   for (const params of invalidContent) {
     assert.equal((await fetch(h.app.url + '/api/files/content?' + new URLSearchParams(params))).status, 400);
   }

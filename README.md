@@ -138,9 +138,24 @@ Selecting a skill inserts a mention and sends Codex's native skill input, which
 survives drafts and queued messages. Skill and plugin discovery starts when the
 menu opens, and each list appears as soon as it is available.
 
+Type `$` to find skills or `@` to reference workspace files/folders, saved chats,
+Apps, plugins, MCP resources and open web pages. File previews and their selected
+text can be added to the chat, and Yard's file tree can drag references into the
+composer. The microphone inserts editable speech text using the visiting
+browser's recognition service. Audio uploads require a model that advertises
+audio input. See [references, editing and prerequisites](docs/composer-input.md).
+
+Type a Markdown marker followed by a space to start a heading, quote, list or task. Shift+Enter continues the current list. Fences, bold, italic, strikethrough and inline code have live shortcuts. Plain-text paste keeps its original content. History renders sent Markdown and uses the request or pasted excerpt for attachment-only titles.
+
+Settings → Appearance controls system, light or dark mode. Each palette has its own accent, background, foreground, interface font and code font. Font names refer to fonts available on the visiting device.
+
 ## File previews
 
 Files and opened file links share the pinned App's file-tree model. The resizable tree stays on the right while the selected document renders on the left. Folders expand in place, with native icons, keyboard navigation and virtual scrolling. Windows below 768px show documents at full width and expose the tree through the file toolbar. Desktop panes retain both columns when resized below 520px. The toolbar spans both columns, with a clickable file path and the pinned blue file-tree toggle; opening a file updates the tab title. Markdown and HTML start rendered; a single toolbar action switches to source, while links with line numbers initially reveal the source location.
+
+Right-click a file link, Outputs entry or file-tree row for Open file, Save as and Copy path. Text files also offer Copy file contents; links can reveal the file in Yard's tree. A large Markdown preview reads up to 64 KiB first. Scrolling or selecting Load more reads the rest and parses it off the main thread, then displays further sections in batches. Line links show a 1,000-line source window around the target.
+
+Choose **Edit file** in the workspace file tree or click the pencil in a file preview to edit the source in that tab. The editor supports UTF-8 text files up to 10 MiB on their local or SSH hosts. **Save** (Ctrl/Cmd+S) checks the version loaded by the editor and retains the draft if the file changed. Switching between source and preview keeps the editor open; the preview shows the saved file. **Rename…** (F2) renames a regular file within its directory without replacing an existing entry and updates the current tab if it displays that file.
 
 Both workspaces preview `.docx`, `.xlsx`, `.pptx` and PDF using checked-in rendering engines. The React workspace isolates Word content in a frame with scripts disabled, and provides PDF page navigation, selectable text and zoom. CSV, TSV and XLSM use the workbook renderer; saved notebook cells and outputs have a read-only preview. Markdown (`.md` and `.markdown`) and HTML provide Preview / Source controls. Code and text, including TeX source, support highlighting, find and line navigation. HTML opens in a sandboxed page; scripts can run inside that page while access to Yard's document, storage and host APIs stays isolated. HTML previews support self-contained UTF-8 files up to 64 MiB and the same public resource origins as visualizations. Relative sibling assets are not served by this endpoint.
 
@@ -252,6 +267,8 @@ Full UI validation scripts in `scripts/verify-*.ts` use a configured CLI backend
 
 `npm run test:previews:ui` starts an isolated real CLI and a loopback scripted provider, then opens Word (including a file above 10 MiB), Excel, PowerPoint, PDF, HTML, Markdown and CSV from actual conversation links. It checks rendered content, embedded images, loaded slide counts, HTML interaction and isolation, source switching, and download byte preservation. It uses no personal account or external model requests. The executable and browser connection variables above also apply; provide a compatible anonymous bootstrap through `AGENTS_TEST_CONFIGURATION_SNAPSHOT` for this offline UI fixture. `AGENTS_PREVIEW_DOCX` and `AGENTS_PREVIEW_DOCX_TEXT` optionally select a private large Word file and expected text. Evidence stays under ignored `.local/file-previews/`; temporary inputs and the CLI data directory are removed afterward.
 
+After `npm run build:host`, run `node scripts/verify-file-appearance.ts` for browser checks of composer shortcuts, attachment titles, file actions (including text editing and rename), large Markdown reads and appearance settings. Add `--reference` to check the pinned renderer or `--serve` to explore the same synthetic conversation at `127.0.0.1:18765` without connecting to your Codex daemon.
+
 Use `AGENTS_PREVIEW_SSH=1 npm run test:previews:ui -- 说明.md` to verify Markdown image host routing with a loopback SSH transport fixture. Local and remote images have different dimensions, so the check detects reads from the wrong host.
 
 `npm run test:notifications:ui` checks the existing Settings controls, saved preferences after reloading, tablet layout and actual Service Worker notification display with an isolated CLI and scripted provider, including after every Yard page closes. It uses disposable subscription data and a local encrypted receiver with CDP push injection; public push-service delivery and physical device policies require device validation. Evidence stays under ignored `.local/browser-notifications/`.
@@ -259,6 +276,8 @@ Use `AGENTS_PREVIEW_SSH=1 npm run test:previews:ui -- 说明.md` to verify Markd
 `npm run test:host-preferences:ui` checks SSH addition, sidebar pins, archive persistence and restoration in a disposable browser and data directory. It uses a synthetic backend by default; `AGENTS_TEST_CODEX_SOCKET`, `AGENTS_TEST_CODEX_HOME` and `AGENTS_TEST_THREAD_ID` can select a disposable CLI fixture. The fixture chat must be named `SSH and pin fixture` and contain a completed turn. With a running second turn, set `AGENTS_LIFECYCLE_ACTIVE=1` to also confirm Stop and archive and check that the turn was interrupted. SSH transport stays on a loopback test stream. `AGENTS_TEST_CHROMIUM` selects Chromium; `AGENTS_TEST_CONFIGURATION_SNAPSHOT` can supply a compatible anonymous configuration snapshot.
 
 `npm run test:new-chat:ui` checks that a project's first message opens its conversation and appears while backend creation is still pending. Set `AGENTS_NEW_CHAT_ENTRY=global` to exercise the sidebar's top New chat button, or also set `AGENTS_NEW_CHAT_KEY=Control+Enter` to verify the renderer's background-send shortcut stays on the new-chat page. It uses a synthetic backend by default and supports the same disposable CLI variables; the selected CLI fixture must have a completed assistant message containing exactly `Previous conversation response`.
+
+`flock /tmp/agents-workbench-heavy.lock npm run test:new-chat:ui -- --source` holds the creation reply in the React workspace until the browser switches away. It checks one first turn, the sidebar and reload, preserved drafts, rejection recovery, and normal foreground sending. For the disposable CLI backend, name the previous conversation `Previous chat`; rejection injection is only available in the synthetic backend. Evidence stays under `.local/new-chat-navigation/`.
 
 `npm run test:mobile-input:ui` checks touch entry without composer autofocus, readable input at different app zoom settings, startup draft handoff, narrow headers with long titles, keyboard resize and scroll, sending, message bubble spacing and wrapping, and desktop focus. It uses nine touch viewport sizes with synthetic `VisualViewport` events in Chromium, including iPhone 15 (393×852) and iPhone 17 (402×874) in both orientations at device pixel ratio 3. It supports the same disposable CLI variables; the selected fixture's name must start with `Mobile chat`, with a completed reply `Mobile fixture response` and a user message starting with `长消息换行`. Physical Android Chrome and iPhone Safari focus zoom and keyboards still need device validation.
 

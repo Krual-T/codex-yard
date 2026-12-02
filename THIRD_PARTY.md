@@ -12,6 +12,8 @@ Changes to Codex App's private module exports or host contracts can require upda
 
 The React workspace build reads named SVG shapes from the pinned renderer for its chrome icons. The icon artwork retains its upstream terms. The extraction reads literals at build time and does not run or serve the icon catalog's JavaScript to the workspace.
 
+This snapshot is transitional. The React workspace no longer loads the snapshot's syntax highlighter, Mermaid renderer, or KaTeX engine, stylesheet and fonts. The host still requires the snapshot metadata and HTML. Global styling, icon/emoji extraction, the file tree, document previews, attachment thumbnails, interactive visualization HTML and the legacy renderer (including Mini) still use its resources. The removal and visual acceptance requirements are in [AGENTS.md](AGENTS.md).
+
 The project-authored New tab surface in `src/native/new-tab-view.tsx` follows the
 layout and action composition inspected in App **26.1111.21308** (Windows package
 **26.1111.2228.0**, `webview/assets/async/350901.9887d1d57a.js`). It uses the
@@ -44,6 +46,12 @@ changes. Neither runtime artifact starts or imports a desktop renderer.
 ## Package dependencies
 
 The npm dependencies are declared in `package.json` and locked in `package-lock.json`. They retain the licenses and notices distributed in their packages. `npm ci` installs them locally; `node_modules/` stays outside Git.
+
+`prosemirror-schema-list` 1.5.1 (MIT) supplies list editing commands for the workspace composer.
+
+CodeMirror 6 and Lezer (MIT) supply the editable source and Markdown file views, including syntax parsing, selection, undo and virtual rendering. Yard's Markdown decorations and React preview widgets are project-authored. `@codemirror/view` is pinned to 6.38.8: browser round trips with 6.43.15 and 6.44.2 removed blank lines after block replacement widgets. Run `scripts/verify-direct-file-edit.ts` before updating this pin.
+
+Highlight.js 11.11.1, Mermaid 11.17.2 and KaTeX 0.16.45 supply code tokens, diagrams and math in the React workspace. The Mermaid ELK layout plugin (@mermaid-js/layout-elk 0.2.3) places flowchart nodes and edges; Yard applies the visual theme in TypeScript. The build serves these libraries as lazy local assets; KaTeX fonts use a Yard-specific family name to avoid the legacy CSS's identically named faces. No CDN is needed for these assets.
 
 `d3-force` 3.0.0 and its `d3-dispatch`, `d3-quadtree` and `d3-timer` dependencies (ISC, Copyright 2010-2021 Mike Bostock) provide the document graph's force simulation. They are bundled into a separate Web Worker, with the shared copyright and permission notice retained in `document-network-worker.ts` and its generated bundle. Layout and rendering integration are project-authored.
 

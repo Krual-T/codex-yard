@@ -19,6 +19,14 @@
   font: 13px/18px var(--font-ui-family, var(--font-sans-default));
   pointer-events: none;
 }
+.yard-source-path-tooltip {
+  max-width: min(300px, calc(100vw - 16px));
+  border-radius: 14px;
+  padding: 6px 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font: 500 13px/17px var(--font-code-family, var(--font-mono-default));
+}
 .yard-source-reply-time {
   margin-inline-start: 4px;
   color: var(--color-text-tertiary);

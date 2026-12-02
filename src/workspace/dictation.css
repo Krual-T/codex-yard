@@ -1,0 +1,13 @@
+.yard-dictation-button:not(:disabled) { cursor: var(--cursor-interaction, pointer); }
+.yard-dictation-button[aria-pressed="true"] { opacity: 1; color: var(--color-text-primary); background: var(--color-background-primary-soft-active); }
+.yard-dictation-status {
+  position: fixed; inset: auto; box-sizing: border-box; margin: 0; padding: 10px 12px; max-height: calc(100vh - 16px); overflow-y: auto;
+  border: 1px solid var(--color-border); border-radius: 14px;
+  color: var(--color-text-primary); background: var(--color-background-elevated-primary, var(--color-surface));
+  box-shadow: var(--shadow-dropdown-overlay); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.yard-dictation-status:popover-open { display: flex; align-items: flex-start; gap: 8px; }
+.yard-dictation-status > div { flex: 1; min-width: 0; }
+.yard-dictation-status[popover] > button[type="button"] { flex: none; width: 20px; height: 20px; min-height: 20px; display: grid; place-items: center; margin-inline-start: 0; border: 0; border-radius: 6px; padding: 0; color: var(--color-text-tertiary); background: transparent; }
+.yard-dictation-status > button:is(:hover, :focus-visible) { background: var(--color-background-primary-ghost-hover); }
+.yard-dictation-interim { display: block; margin-top: 5px; color: var(--color-text-tertiary); max-height: 5.8em; overflow-y: auto; }

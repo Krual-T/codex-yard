@@ -1,11 +1,12 @@
-import { ArrowUp, Check, FolderClosed, Maximize2, Mic, Minimize2, Square, X } from 'lucide-react';
+import { ArrowUp, Check, FolderClosed, Maximize2, Minimize2, Square, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react';
-import { baseKeymap, splitBlock } from 'prosemirror-commands';
+import { baseKeymap, exitCode, liftEmptyBlock, newlineInCode, splitBlock, toggleMark } from 'prosemirror-commands';
 import { preference } from './preferences.ts';
 import { closeHistory, history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
-import { Fragment, Schema, type Node } from 'prosemirror-model';
-import { EditorState, Plugin, Selection } from 'prosemirror-state';
+import { Fragment, Schema, type MarkSpec, type Node } from 'prosemirror-model';
+import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
+import { EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView, type DirectEditorProps } from 'prosemirror-view';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import type { StartupProject } from '../native/startup-sidebar.ts';
@@ -14,7 +15,7 @@ import { browserAtoms, deleteQueuedSubmission, enqueueMessage, interruptTurn, re
   request as requestCommand, setConversationMode, stageComposerFile, WorkspaceRequestError, writeAtom, type QueuedSubmission, type SubmissionOptions } from './host.ts';
 import { ComposerToolbar, FullAccessNotice, useComposerOptions, type ComposerToolbarHandle } from './composer-options.tsx';
 import { AttachmentCard, AttachmentPicker, useComposerAttachments } from './composer-attachments.tsx';
-import { composerInput, pastedTextThreshold, skillMentionMarkup, skillMentionSegments, type PromptAttachment } from './composer-input.ts';
+import { composerInput, pastedTextThreshold, skillMentionMarkup, skillMentionSegments, type PromptAttachment, type PromptTextSpan } from './composer-input.ts';
 import { pluginMentionMarkup, pluginMentionPath, pluginMentionSegments, validPluginId, type OutputType, type PluginMention } from './output-types.ts';
 import { mergeLiveTurns, type TurnStream } from './turn-stream.ts';
 import { AsyncQuestionPanel, useAsyncQuestionOpen } from './async-questions.tsx';
@@ -30,6 +31,10 @@ import './image-edit-composer.css';
 import { TurnPlanControls } from './turn-plan.tsx';
 import { useComposerCommands, type ComposerCommand } from './composer-commands.tsx';
 import { PageDialog } from './page-controls.tsx';
+import { referenceMarkup, referenceSegments, type ComposerReference } from './composer-references.ts';
+import { composerReferenceMime, readDroppedComposerReference } from './composer-context.tsx';
+import { appendDictatedText, DictationButton } from './dictation.tsx';
+import { createDictationBuffer } from './dictation-buffer.ts';
 
 const ComposerMcp = lazy(() => import('./plugins.tsx').then(module => ({ default: module.McpSettings })));
 
@@ -37,10 +42,32 @@ const draftKey = 'composer-prompt-drafts-v1';
 const draftFilesKey = 'yard-recovered-composer-files-v1';
 const promptHistoryKey = 'prompt-history';
 const globalHistory = 'global';
+const inlineMarks = {
+  strong: ['**', 'strong'], em: ['*', 'em'], strike: ['~~', 's'], code: ['`', 'code'],
+} as const;
+const richDraftKey = (scope: string) => 'rich:' + scope;
 const schema = new Schema({
   nodes: {
-    doc: { content: 'paragraph+' },
-    paragraph: { content: 'inline*', parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0] },
+    doc: { content: 'block+' },
+    paragraph: { group: 'block', content: 'inline*', parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0] },
+    heading: { group: 'block', content: 'inline*', attrs: { level: { default: 1 } }, defining: true,
+      parseDOM: [1, 2, 3, 4, 5, 6].map(level => ({ tag: 'h' + level, attrs: { level } })),
+      toDOM: node => ['h' + (node.attrs.level >= 1 && node.attrs.level <= 6 ? node.attrs.level : 1), 0] },
+    blockquote: { group: 'block', content: 'block+', defining: true, parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
+    code_block: { group: 'block', content: 'text*', marks: '', code: true, defining: true,
+      parseDOM: [{ tag: 'pre', preserveWhitespace: 'full' }],
+      toDOM: () => ['pre', { 'data-composer-code-block': '', dir: 'ltr' }, ['code', { spellcheck: 'false' }, 0]] },
+    ordered_list: { group: 'block', content: 'list_item+', attrs: { order: { default: 1 } },
+      parseDOM: [{ tag: 'ol', getAttrs: element => ({ order: Number(element.getAttribute('start')) || 1 }) }],
+      toDOM: node => ['ol', { start: node.attrs.order, 'data-spread': 'false' }, 0] },
+    bullet_list: { group: 'block', content: 'list_item+', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', { 'data-spread': 'false' }, 0] },
+    list_item: { content: 'paragraph block*', defining: true, attrs: { checked: { default: null } },
+      parseDOM: [{ tag: 'li[data-task-list-item]', getAttrs: element => ({ checked: element.dataset.checked === 'true' }),
+        contentElement: '.task-list-item-content' }, { tag: 'li' }],
+      toDOM: node => node.attrs.checked == null ? ['li', 0] : ['li', { 'data-task-list-item': 'true', 'data-checked': String(node.attrs.checked) },
+        ['span', { class: 'task-list-item-checkbox', contenteditable: 'false' },
+          ['input', { type: 'checkbox', 'aria-label': 'Toggle task', checked: node.attrs.checked ? '' : null, tabindex: '-1' }]],
+        ['div', { class: 'task-list-item-content' }, 0]] },
     text: { group: 'inline' },
     skillMention: {
       inline: true, group: 'inline', atom: true, attrs: { name: {}, path: {} },
@@ -70,7 +97,38 @@ const schema = new Schema({
         return validPluginId(plugin) && label && !/[\]\r\n]/.test(label) ? { plugin, label } : false;
       } }],
     },
+    referenceMention: {
+      inline: true, group: 'inline', atom: true, marks: '',
+      attrs: { kind: {}, label: {}, path: {}, hostId: { default: null } },
+      leafText: node => referenceMarkup(referenceFromNode(node)),
+      toDOM: node => {
+        const reference = referenceFromNode(node);
+        return ['span', { class: '_Mention_a4hbb_2 yard-source-output-mention',
+          'data-composer-reference-kind': reference.kind, 'data-composer-reference-path': reference.path,
+          'data-composer-reference-label': reference.label, 'data-composer-reference-host': reference.hostId ?? '',
+          'data-appearance': 'inline-mention', 'data-layout': 'inline-flow',
+          'data-font-weight': 'medium', 'data-tone': 'accent', title: reference.path, contenteditable: 'false' }, '@' + reference.label];
+      },
+      parseDOM: [{ tag: 'span[data-composer-reference-path]', getAttrs: (element: HTMLElement) => {
+        const reference = { kind: element.dataset.composerReferenceKind, label: element.dataset.composerReferenceLabel,
+          path: element.dataset.composerReferencePath, hostId: element.dataset.composerReferenceHost || undefined };
+        try { referenceMarkup(reference as ComposerReference); return { ...reference, hostId: reference.hostId ?? null }; }
+        catch { return false; }
+      } }],
+    },
+    nativeAnnotation: {
+      inline: true, group: 'inline', atom: true, marks: '',
+      attrs: { text: {}, placeholder: { default: null }, id: {} },
+      leafText: node => String(node.attrs.text),
+      toDOM: node => ['span', { class: '_Mention_a4hbb_2 yard-source-output-mention',
+        'data-native-annotation': '', title: 'This annotation is preserved while editing.', contenteditable: 'false' },
+      node.attrs.placeholder ?? node.attrs.text],
+    },
   },
+  marks: Object.fromEntries(Object.entries(inlineMarks).map(([name, [delimiter, tag]]): [string, MarkSpec] => [name, {
+    attrs: { delimiter: { default: delimiter } }, inclusive: false, ...(name === 'code' ? { code: true, excludes: '_' } : {}),
+    parseDOM: [{ tag }], toDOM: () => [tag, name === 'code' ? { dir: 'ltr' } : {}, 0],
+  }])),
 });
 
 function drafts() {
@@ -81,11 +139,11 @@ function draftFiles(scope: string): PromptAttachment[] {
   const files = record(browserAtoms()[draftFilesKey])[scope];
   if (!Array.isArray(files)) return [];
   return files.flatMap(value => {
-    const { name, path, image, generatedImage, pastedText } = record(value);
+    const { name, path, image, audio, generatedImage, pastedText } = record(value);
     const generated = record(generatedImage);
     const pasted = record(pastedText);
     return typeof name === 'string' && typeof path === 'string' && path.startsWith('/') && typeof image === 'boolean'
-      ? [{ name, path, image, ...(!image && pastedText && typeof pastedText === 'object' ? { pastedText: {
+      ? [{ name, path, image, ...(!image && audio === true ? { audio: true } : {}), ...(!image && pastedText && typeof pastedText === 'object' ? { pastedText: {
         ...(Number.isSafeInteger(pasted.characterCount) && Number(pasted.characterCount) >= 0 ? { characterCount: Number(pasted.characterCount) } : {}),
         ...(typeof pasted.preview === 'string' ? { preview: pasted.preview.slice(0, 500) } : {}),
       } } : {}), ...(image && typeof generated.id === 'string' && typeof generated.label === 'string'
@@ -128,6 +186,8 @@ export async function moveComposerDraft(from: string, to: string) {
   const map = drafts(), files = draftFiles(from), before = draftFiles(to);
   const text = map[from];
   if (typeof text === 'string' && text) map[to] = [map[to], text].filter(part => typeof part === 'string' && part).join('\n\n');
+  if (typeof text === 'string' && map[to] === text && map[richDraftKey(from)]) map[richDraftKey(to)] = map[richDraftKey(from)];
+  delete map[richDraftKey(from)];
   delete map[from];
   await writeAtom(draftKey, map);
   if (files.length) {
@@ -152,14 +212,172 @@ function pluginMention(mention: PluginMention) {
   return schema.node('pluginMention', { plugin: mention.plugin, label: mention.label });
 }
 
-function content(text: string) {
-  return schema.node('doc', null, text.split('\n').map(line => schema.node('paragraph', null,
-    line ? pluginMentionSegments(line).flatMap(segment => typeof segment === 'string'
-      ? skillMentionSegments(segment).map(part => typeof part === 'string' ? schema.text(part) : schema.node('skillMention', part))
-      : [pluginMention(segment)]) : undefined)));
+function referenceFromNode(node: Node): ComposerReference {
+  return { kind: node.attrs.kind, label: node.attrs.label, path: node.attrs.path,
+    ...(node.attrs.hostId ? { hostId: node.attrs.hostId } : {}) };
+}
+type PromptEditorOptions = { hostId?: string; spans?: readonly PromptTextSpan[] };
+function referenceNode(reference: ComposerReference, hostId?: string) {
+  referenceMarkup(reference);
+  return schema.node('referenceMention', { ...reference, hostId: reference.hostId ??
+    (reference.kind === 'file' || reference.kind === 'directory' ? hostId : undefined) ?? null });
+}
+function content(text: string, options: PromptEditorOptions = {}) {
+  const paragraphs: Node[] = [], inline: Node[] = [];
+  function append(value: string) {
+    const lines = value.split('\n');
+    for (const [index, line] of lines.entries()) {
+      if (index) { paragraphs.push(schema.node('paragraph', null, inline.splice(0))); }
+      for (const segment of pluginMentionSegments(line)) {
+        if (typeof segment !== 'string') { inline.push(pluginMention(segment)); continue; }
+        for (const part of skillMentionSegments(segment)) {
+          if (typeof part !== 'string') { inline.push(schema.node('skillMention', part)); continue; }
+          for (const reference of referenceSegments(part)) inline.push(typeof reference === 'string'
+            ? schema.text(reference) : referenceNode(reference, options.hostId));
+        }
+      }
+    }
+  }
+  let offset = 0;
+  for (const [id, span] of (options.spans ?? []).entries()) {
+    if (span.from < offset || span.to <= span.from || text.slice(span.from, span.to) !== span.text) throw new Error('Invalid message annotation.');
+    append(text.slice(offset, span.from));
+    inline.push(schema.node('nativeAnnotation', { text: span.text, placeholder: span.placeholder, id }));
+    offset = span.to;
+  }
+  append(text.slice(offset));
+  paragraphs.push(schema.node('paragraph', null, inline));
+  return schema.node('doc', null, paragraphs);
 }
 
-function promptText(doc: Node) { return doc.textBetween(0, doc.content.size, '\n'); }
+function formatDelimiter(name: string, value: unknown) {
+  if (name === 'strong' && value === '__' || name === 'em' && value === '_') return value;
+  if (Object.hasOwn(inlineMarks, name)) return inlineMarks[name as keyof typeof inlineMarks][0];
+  return '';
+}
+
+function codeFence(value: string, minimum: number) {
+  let length = minimum;
+  for (const match of value.matchAll(/\x60+/g)) length = Math.max(length, match[0].length + 1);
+  return '\x60'.repeat(length);
+}
+
+function promptInline(block: Node, native?: (node: Node) => string) {
+  let text = '';
+  block.forEach(node => {
+    let value = node.type === schema.nodes.nativeAnnotation && native ? native(node) : node.text ?? node.type.spec.leafText?.(node) ?? '';
+    for (const mark of [...node.marks].reverse()) {
+      const code = mark.type.name === 'code';
+      const fence = code ? codeFence(value, 1) : formatDelimiter(mark.type.name, mark.attrs.delimiter);
+      const pad = code && /^(?:\x60| )|(?:\x60| )$/.test(value) ? ' ' : '';
+      value = fence + pad + value + pad + fence;
+    }
+    text += value;
+  });
+  return text;
+}
+
+function promptBlock(block: Node, native?: (node: Node) => string): string {
+  switch (block.type.name) {
+    case 'paragraph': return promptInline(block, native);
+    case 'heading': return '#'.repeat(Math.min(6, Math.max(1, Number(block.attrs.level) || 1))) + ' ' + promptInline(block, native);
+    case 'code_block': {
+      const code = block.textContent, fence = codeFence(code, 3);
+      return fence + '\n' + code + '\n' + fence;
+    }
+    case 'blockquote': return promptText(block, native).split('\n').map(line => '> ' + line).join('\n');
+    case 'ordered_list': case 'bullet_list': {
+      const rows: string[] = [];
+      block.forEach((item, _offset, index) => {
+        const marker = block.type.name === 'ordered_list' ? (Number(block.attrs.order) + index) + '. ' : '- ';
+        const task = item.attrs.checked == null ? '' : item.attrs.checked ? '[x] ' : '[ ] ';
+        const [first, ...rest] = promptText(item, native).split('\n');
+        rows.push(marker + task + first + rest.map(line => '\n' + ' '.repeat(marker.length) + line).join(''));
+      });
+      return rows.join('\n');
+    }
+    default: return block.textContent;
+  }
+}
+
+function promptText(doc: Node, native?: (node: Node) => string) {
+  let text = '';
+  let previous: Node | undefined;
+  doc.forEach(block => {
+    const paragraph = schema.nodes.paragraph;
+    if (previous) text += previous.type === paragraph && block.type === paragraph ? '\n' : '\n\n';
+    text += promptBlock(block, native);
+    previous = block;
+  });
+  return text;
+}
+
+function annotatedPrompt(doc: Node) {
+  const tokens: { token: string; node: Node }[] = [], nonce = crypto.randomUUID();
+  const serialized = promptText(doc, node => {
+    const token = '\u0001' + nonce + ':' + tokens.length + '\u0002';
+    tokens.push({ token, node }); return token;
+  });
+  const spans: PromptTextSpan[] = [];
+  let text = '', offset = 0;
+  for (const { token, node } of tokens) {
+    const index = serialized.indexOf(token, offset);
+    text += serialized.slice(offset, index);
+    const from = text.length;
+    text += node.attrs.text;
+    spans.push({ from, to: text.length, text: node.attrs.text, placeholder: node.attrs.placeholder });
+    offset = index + token.length;
+  }
+  return { text: text + serialized.slice(offset), spans };
+}
+
+function newline(view: EditorView) {
+  const { state, dispatch } = view;
+  const { $from } = state.selection;
+  const item = schema.nodes.list_item!;
+  if ($from.depth > 1 && $from.node(-1).type === item) {
+    if ($from.parent.content.size === 0 && liftListItem(item)(state, dispatch)) return true;
+    if (splitListItem(item, { checked: $from.node(-1).attrs.checked })(state, dispatch)) return true;
+  }
+  return newlineInCode(state, dispatch) || liftEmptyBlock(state, dispatch) || splitBlock(state, dispatch);
+}
+
+function replaceMarkdownPrefix(view: EditorView, from: number, char: string) {
+  const { state } = view, position = state.doc.resolve(from);
+  const { parent } = position;
+  if (parent.type !== schema.nodes.paragraph || position.parentOffset !== parent.content.size || parent.content.size > 10) return false;
+  const prefix = parent.textContent + char;
+  const item = schema.nodes.list_item!;
+  const task = /^\[([ xX])\] $/.exec(prefix);
+  if (task && position.depth >= 3 && position.node(-1).type === item && position.node(-2).type === schema.nodes.bullet_list) {
+    view.dispatch(state.tr.setNodeMarkup(position.before(-1), undefined, { checked: task[1]!.toLowerCase() === 'x' })
+      .delete(position.start(), from));
+    return true;
+  }
+  const marker = /^(#{1,6}|>|[-+*]|\d{1,9}\.) $/.exec(prefix)?.[1];
+  let node: Node;
+  if (prefix === '\x60\x60\x60') node = schema.node('code_block');
+  else if (!marker || position.depth !== 1) return false;
+  else if (marker.startsWith('#')) node = schema.node('heading', { level: marker.length });
+  else if (marker === '>') node = schema.node('blockquote', null, schema.node('paragraph'));
+  else node = schema.node(marker.endsWith('.') ? 'ordered_list' : 'bullet_list',
+    marker.endsWith('.') ? { order: Number(marker.slice(0, -1)) } : null, item.create(null, schema.node('paragraph')));
+  const start = position.before();
+  const tr = state.tr.replaceWith(start, position.after(), node);
+  view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1))).scrollIntoView());
+  return true;
+}
+
+function checkedPromptDocument(text: string, json: unknown, options: PromptEditorOptions = {}) {
+  if (json != null) {
+    try {
+      const saved = schema.nodeFromJSON(json);
+      saved.check();
+      if (saved.type === schema.topNodeType && promptText(saved) === text) return saved;
+    } catch { /* Older editors may use a different schema. */ }
+  }
+  return content(text, options);
+}
 
 function promptHistory(): Record<string, unknown> {
   const saved = browserAtoms()[promptHistoryKey];
@@ -192,7 +410,7 @@ function placeholder(label: string) {
   return new Plugin({
     props: {
       decorations({ doc }) {
-        if (doc.childCount !== 1 || doc.firstChild?.content.size) return DecorationSet.empty;
+        if (doc.childCount !== 1 || doc.firstChild?.type !== schema.nodes.paragraph || doc.firstChild.content.size) return DecorationSet.empty;
         return DecorationSet.create(doc, [Decoration.node(0, doc.content.size, {
           class: 'placeholder', 'data-empty-paragraph': 'true', 'data-placeholder': label,
         })]);
@@ -201,14 +419,25 @@ function placeholder(label: string) {
   });
 }
 
-export function mountPromptEditor(mount: HTMLElement, text: string, label: string, onChange: (text: string) => void,
+export function mountPromptEditor(mount: HTMLElement, text: string, label: string, onChange: (text: string, spans?: readonly PromptTextSpan[]) => void,
   attributes: NonNullable<DirectEditorProps['attributes']> = {}, historyScope?: string, onEnter?: (event: KeyboardEvent) => boolean,
-  suggestions?: { keyDown(view: EditorView, event: KeyboardEvent): boolean; update(view: EditorView): void }) {
+  suggestions?: { keyDown(view: EditorView, event: KeyboardEvent): boolean; update(view: EditorView): void }, savedDocument?: unknown,
+  options: PromptEditorOptions = {}) {
   let selection: { index: number; text: string } | undefined;
   const editor = new EditorView(mount, {
-    state: EditorState.create({ doc: content(text), schema,
-      plugins: [placeholder(label), history(), keymap({
-        'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, 'Shift-Enter': splitBlock,
+    state: EditorState.create({ doc: checkedPromptDocument(text, savedDocument, options), schema,
+      plugins: [placeholder(label), ...(options.spans?.length ? [new Plugin({
+        filterTransaction(transaction) {
+          if (!transaction.docChanged) return true;
+          const spans: Node[] = [];
+          transaction.doc.descendants(node => { if (node.type === schema.nodes.nativeAnnotation) spans.push(node); });
+          return spans.length === options.spans!.length && spans.every((node, index) => node.attrs.id === index &&
+            node.attrs.text === options.spans![index]!.text && node.attrs.placeholder === options.spans![index]!.placeholder);
+        },
+      })] : []), history(), keymap({
+        'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo,
+        'Mod-b': toggleMark(schema.marks.strong!), 'Mod-i': toggleMark(schema.marks.em!), 'Mod-e': toggleMark(schema.marks.code!),
+        Tab: sinkListItem(schema.nodes.list_item!), 'Shift-Tab': liftListItem(schema.nodes.list_item!),
       }), keymap(baseKeymap)] }),
     attributes: { enterkeyhint: 'send', ...attributes, 'aria-label': label, 'aria-multiline': 'true',
       'aria-placeholder': label, role: 'textbox', tabindex: '0', dir: 'auto' },
@@ -224,10 +453,43 @@ export function mountPromptEditor(mount: HTMLElement, text: string, label: strin
           event.preventDefault(); event.stopPropagation(); return true;
         }
         if (event.shiftKey || event.altKey) {
-          event.preventDefault(); return splitBlock(view.state, view.dispatch);
+          event.preventDefault();
+          return event.altKey && (event.ctrlKey || event.metaKey) && exitCode(view.state, view.dispatch) || newline(view);
         }
         return false;
       },
+    },
+    handleTextInput(view, from, to, text) {
+      if (view.composing || text.length !== 1 || from !== to) return false;
+      if ((text === ' ' || text === '\x60') && replaceMarkdownPrefix(view, from, text)) return true;
+      if (!'*_~\x60 '.includes(text)) return false;
+      const { state } = view, start = state.doc.resolve(from);
+      const before = start.nodeBefore;
+      if (!before?.isText || before.marks.length || start.parent.type.spec.code) return false;
+      const afterSpace = text === ' ';
+      const value = before.text!.slice(-2048) + (afterSpace ? '' : text);
+      const match = /(?:^|[^\\\w\x60])(\x60)([^ \x60](?:[^\x60]*?[^ \x60])?)\x60$/.exec(value) ??
+        /(?:^|[^\\\w*_])(\*\*|__)([^\s*_](?:[^*_]*?[^\s*_])?)\1$/.exec(value) ??
+        (afterSpace ? /(?:^|[^\\\w*_~])(\*|_|~~)([^\s*_~](?:[^*_~]*?[^\s*_~])?)\1$/.exec(value) : null);
+      if (!match) return false;
+      const [, delimiter = '', body = ''] = match;
+      const name = delimiter === '\x60' ? 'code' : delimiter === '~~' ? 'strike' : delimiter.length === 1 ? 'em' : 'strong';
+      const pos = from - body.length - delimiter.length * 2 + (afterSpace ? 0 : text.length);
+      const node = schema.text(body, [schema.marks[name]!.create({ delimiter })]);
+      view.dispatch(state.tr.replaceWith(pos, to, afterSpace ? [node, schema.text(' ')] : node).setStoredMarks([]).scrollIntoView());
+      return true;
+    },
+    handlePaste(view, event) {
+      if (view.state.selection.$from.parent.type.spec.code) return false;
+      const text = event.clipboardData?.getData('text/plain');
+      if (!text || !referenceSegments(text).some(segment => typeof segment !== 'string')) return false;
+      view.dispatch(closeHistory(view.state.tr).replaceSelection(content(text, { hostId: options.hostId }).slice(0)).scrollIntoView());
+      return true;
+    },
+    handleClickOn(view, _position, node, start, event) {
+      if (node.type !== schema.nodes.list_item || node.attrs.checked == null || !(event.target instanceof HTMLInputElement)) return false;
+      view.dispatch(view.state.tr.setNodeMarkup(start, undefined, { checked: !node.attrs.checked }));
+      return true;
     },
     handleKeyDown(view, event) {
       const { key } = event;
@@ -250,15 +512,7 @@ export function mountPromptEditor(mount: HTMLElement, text: string, label: strin
       const end = key === 'ArrowDown' && selection?.index === entries.length - 1;
       const entry = end ? undefined : entries[index];
       const text = historyText(entry);
-      let restored = content(text);
-      const json = record(entry).document;
-      if (json != null) {
-        try {
-          const saved = state.schema.nodeFromJSON(json);
-          saved.check();
-          if (saved.type === state.schema.topNodeType && promptText(saved) === text) restored = saved;
-        } catch { /* Older editors may use a different rich-text schema. */ }
-      }
+      const restored = checkedPromptDocument(text, record(entry).document);
       selection = end ? undefined : { index, text };
       const transaction = state.tr.replaceWith(0, state.doc.content.size, restored.content);
       view.dispatch(transaction.setSelection(Selection.atEnd(transaction.doc)));
@@ -271,9 +525,9 @@ export function mountPromptEditor(mount: HTMLElement, text: string, label: strin
       editor.updateState(next);
       suggestions?.update(editor);
       if (transaction.docChanged) {
-        const text = promptText(next.doc);
+        const { text, spans } = options.spans?.length ? annotatedPrompt(next.doc) : { text: promptText(next.doc), spans: undefined };
         if (selection?.text !== text) selection = undefined;
-        onChange(text);
+        onChange(text, spans);
       }
     },
   });
@@ -317,6 +571,7 @@ export type ImageComposerPlacement = { left: number; bottom: number; width: numb
 export type ComposerImageAttachments = { images: readonly string[]; comments: readonly ImageCommentGroup[]; pendingEditId?: string };
 const emptyImageAttachments: ComposerImageAttachments = { images: [], comments: [] };
 export type ComposerHandle = { appendOutput(type: OutputType): void; insertPlugin(mention: PluginMention): void;
+  insertReference(reference: ComposerReference): void;
   appendPrompt(text: string): void;
   openAttachmentPicker(): void; focus(): void; stop(turnId: string): Promise<void>;
   imageEdit(action: ImageEditAction): Promise<void>;
@@ -386,12 +641,13 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   const mount = useRef<HTMLDivElement>(null);
   const editorId = useId();
   const [expanded, setExpanded] = useState(false);
-  const [overflowing, setOverflowing] = useState(false);
+  const [expandable, setExpandable] = useState(false);
   const attachmentPicker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const toolbar = useRef<ComposerToolbarHandle>(null);
   const [commandDialog, setCommandDialog] = useState<'status' | 'mcp'>();
   const view = useRef<EditorView | null>(null);
+  const dictationBuffer = useRef<ReturnType<typeof createDictationBuffer> | null>(null);
   const recoveredFiles = useRef<PromptAttachment[]>([]);
   const preparing = useRef<{ id: string; doc: Node; text: string; files: readonly PromptAttachment[] } | undefined>(undefined);
   const preparations = usePendingMessages(scope);
@@ -442,8 +698,8 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
     ...(stream && openGoal ? [{ id: 'goal', title: 'Goal', description: 'Set or edit this conversation’s goal',
       run: () => openGoal(stream.threadId, hostId) }] : []),
   ];
-  const commandMenu = useComposerCommands({ editor: view, anchor: form, scope, hostId, cwd: options.settings?.cwd,
-    disabled: commandDisabled, commands: commandItems, parse: text => content(text).firstChild!.content, fail: setFailure });
+  const commandMenu = useComposerCommands({ editor: view, anchor: form, scope, hostId, threadId: stream?.threadId, cwd: options.settings?.cwd,
+    disabled: commandDisabled, commands: commandItems, parse: text => content(text, { hostId }).firstChild!.content, fail: setFailure });
   const suggestions = useRef(commandMenu);
   useLayoutEffect(() => { suggestions.current = commandMenu; });
   useLayoutEffect(() => {
@@ -457,6 +713,11 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
     // allowing the user to type their next message in the cleared editor.
     const saved = [preparing.current?.text, text].filter(Boolean).join('\n\n');
     if (saved) current[scope] = saved; else delete current[scope];
+    const doc = view.current?.state.doc;
+    let rich = false;
+    doc?.descendants(node => { if (node.marks.length || node.isAtom && !node.isText || node.isBlock && node.type !== schema.nodes.paragraph) rich = true; });
+    if (saved === text && rich) current[richDraftKey(scope)] = doc!.toJSON();
+    else delete current[richDraftKey(scope)];
     void writeAtom(draftKey, current).catch(console.error);
   }
   function releasePreparation(id: string) {
@@ -491,6 +752,23 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       throw error;
     }
   }, [activeTurn, stream]);
+  function insertReference(reference: ComposerReference) {
+    const editor = view.current;
+    if (status !== 'idle' || blocked || !destinationKnown || !editor || editor.composing) return;
+    if ((reference.kind === 'file' || reference.kind === 'directory') && reference.hostId && reference.hostId !== hostId) {
+      setFailure('This file belongs to another host. Open its conversation to reference it.'); return;
+    }
+    try {
+      const { state } = editor;
+      const before = state.selection.$from.nodeBefore;
+      const prefix = before && (!before.isText || !/\s$/.test(before.textContent)) ? [schema.text(' ')] : [];
+      const fragment = Fragment.fromArray([...prefix, referenceNode(reference, hostId), schema.text(' ')]);
+      const from = state.selection.from;
+      const transaction = closeHistory(state.tr).replaceWith(from, state.selection.to, fragment);
+      editor.dispatch(transaction.setSelection(Selection.near(transaction.doc.resolve(from + fragment.size))).scrollIntoView());
+      editor.focus();
+    } catch (error) { setFailure(error instanceof Error ? error.message : String(error)); }
+  }
   useImperativeHandle(ref, () => ({
     focus() { view.current?.focus(); },
     appendPrompt(text) {
@@ -498,7 +776,8 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       if (!editor || editor.composing) return;
       const { state } = editor;
       const prefix = state.doc.textContent && !/\s$/.test(state.doc.textContent) ? '\n\n' : '';
-      const transaction = closeHistory(state.tr).setSelection(Selection.atEnd(state.doc)).insertText(prefix + text);
+      const transaction = closeHistory(state.tr).setSelection(Selection.atEnd(state.doc))
+        .replaceSelection(content(prefix + text, { hostId }).slice(0));
       editor.dispatch(transaction.scrollIntoView()); editor.focus();
     },
     imageEdit,
@@ -508,6 +787,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
     imageAttachments: () => imageSnapshotRef.current,
     subscribeImageAttachments(listener) { imageListeners.current.add(listener); return () => { imageListeners.current.delete(listener); }; },
     openAttachmentPicker() { if (status === 'idle') attachmentPicker.current?.click(); },
+    insertReference,
     insertPlugin(mention) {
       const editor = view.current;
       if (status !== 'idle' || !editor || editor.composing) return;
@@ -547,7 +827,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   const enterKey = useRef<(event: KeyboardEvent) => boolean>(() => false);
   useLayoutEffect(() => {
     enterKey.current = event => {
-      const mode = preference<string>('composerEnterBehavior', 'enter');
+      const mode = expanded ? 'cmdAlways' : preference<string>('composerEnterBehavior', 'enter');
       const commandToSend = mode === 'cmdAlways' || mode === 'cmdIfMultiline' && !!view.current?.state.doc.textBetween(0, view.current.state.doc.content.size, '\n').includes('\n');
       if (commandToSend && !event.metaKey && !event.ctrlKey) return false;
       const reverseFollowUp = (event.metaKey || event.ctrlKey) && !commandToSend;
@@ -564,11 +844,22 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       persistDraft(text);
     }, { 'data-codex-composer': 'true', 'data-composer-markdown': '' }, historyScope, event => enterKey.current(event), {
       keyDown: (view, event) => suggestions.current.keyDown(view, event), update: view => suggestions.current.update(view),
-    });
+    }, drafts()[richDraftKey(scope)], { hostId });
     view.current = editor;
+    const buffer = createDictationBuffer(editor, text => {
+      if (view.current !== editor || editor.isDestroyed) return;
+      try {
+        const { state } = editor, end = state.selection.to;
+        const before = state.doc.resolve(end).nodeBefore?.textContent ?? '';
+        const inserted = appendDictatedText(before, text).slice(before.length);
+        editor.dispatch(closeHistory(state.tr).insertText(inserted, end, end).scrollIntoView());
+        editor.focus();
+      } catch (error) { setFailure(error instanceof Error ? error.message : String(error)); }
+    });
+    dictationBuffer.current = buffer;
     stagedImages.current.clear();
-    return () => { view.current = null; editor.destroy(); };
-  }, [scope, label, historyScope]);
+    return () => { buffer.dispose(); dictationBuffer.current = null; view.current = null; editor.destroy(); };
+  }, [scope, label, historyScope, hostId]);
 
   useLayoutEffect(() => {
     const input = mount.current, editor = view.current?.dom, root = form.current;
@@ -580,7 +871,10 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
         const chrome = root!.getBoundingClientRect().height - input!.getBoundingClientRect().height;
         input!.style.setProperty('--yard-composer-expanded-limit', Math.max(44, innerHeight - 64 - chrome) + 'px');
       }
-      setOverflowing(input!.scrollHeight > input!.clientHeight + 1);
+      const doc = view.current?.state.doc;
+      const lineHeight = Number.parseFloat(getComputedStyle(editor!).lineHeight);
+      setExpandable(!!doc && (doc.childCount > 1 || doc.textBetween(0, doc.content.size, '\n').includes('\n'))
+        || editor!.offsetHeight >= lineHeight * 5 || input!.scrollHeight > input!.clientHeight + 1);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(input); observer.observe(editor); observer.observe(root);
@@ -590,7 +884,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       observer.disconnect(); window.removeEventListener('resize', measure);
       input.style.removeProperty('--yard-composer-expanded-limit');
     };
-  }, [scope, label, compact, expanded]);
+  }, [scope, label, hostId, compact, expanded]);
 
   useLayoutEffect(() => {
     // The home project's async arrival resets the attachment context. Recover
@@ -730,6 +1024,14 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
     const doc = editor.state.doc;
     const text = promptText(doc);
     if ((!text.trim() && !attachments.items.length && !preparedFiles?.length) || editor.composing) return false;
+    let foreignFile = false;
+    doc.descendants(node => {
+      if (node.type === schema.nodes.referenceMention && ['file', 'directory'].includes(node.attrs.kind) &&
+          node.attrs.hostId && node.attrs.hostId !== hostId) foreignFile = true;
+    });
+    if (foreignFile) {
+      setFailure('A referenced file belongs to another host. Remove it or switch back to that host.'); return false;
+    }
     busy.current = true;
     setStatus('sending'); setFailure(undefined);
     const sent = attachments.items;
@@ -837,7 +1139,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       return;
     }
     const { state } = editor;
-    const previous = state.doc.textBetween(0, state.doc.content.size, '\n');
+    const previous = promptText(state.doc);
     const next = content([previous, prompt.text].filter(Boolean).join('\n\n'));
     const transaction = closeHistory(state.tr).replaceWith(0, state.doc.content.size, next.content);
     editor.dispatch(transaction.setSelection(Selection.atEnd(transaction.doc)));
@@ -914,8 +1216,16 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       event.preventDefault();
       attachments.add(files);
     }}
-    onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+    onDragOver={event => { if (event.dataTransfer.types.some(type => type === 'Files' || type === composerReferenceMime)) event.preventDefault(); }}
     onDropCapture={event => {
+      if (event.dataTransfer.types.includes(composerReferenceMime)) {
+        event.preventDefault(); event.stopPropagation();
+        if (blocked || status !== 'idle') return;
+        const reference = readDroppedComposerReference(event.dataTransfer.getData(composerReferenceMime), hostId);
+        if (reference) insertReference(reference);
+        else setFailure('This file cannot be referenced in this conversation. Check its host.');
+        return;
+      }
       if (blocked) return;
       const files = Array.from(event.dataTransfer.files);
       if (!files.length) return;
@@ -928,6 +1238,9 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       showProposal={options.settings?.values.collaborationMode !== 'default'}
       onImplement={text => respondToPlan('Implement the following plan:\n' + text, 'default')}
       onFeedback={text => respondToPlan(text, 'plan')} onDismiss={() => respondToPlan()} />}
+    {attachments.items.some(row => row.file?.audio) && <p className="text-xs text-token-text-secondary" role="status">
+      Audio files require a model that supports audio input. Use Dictate for speech to text.
+    </p>}
     {(unknownDelivery || failure || options.failure || attachments.error || queue.items.length > 0 && queue.error) &&
       <p className="yard-source-composer-error" role="alert">{unknownDelivery?.deliveryUnknown === 'creation'
         ? 'The side chat creation result is unknown. Your message has not been sent. Check Side chats before trying again.'
@@ -952,7 +1265,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
           const { deleted } = await deleteQueuedSubmission(stream.threadId, item.id, hostId).catch(() => ({ deleted: false }));
           if (!deleted) throw new Error('The follow-up was sent. Check whether it still appears in the queue.');
         } else {
-          const { turn } = await startQueuedSubmission(stream.threadId, item.id, hostId, current);
+          const { turn } = await startQueuedSubmission(stream.threadId, item.id, hostId, current, item.input);
           if (current()) stream.acknowledge(turn);
         }
       })} />}
@@ -978,6 +1291,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
       <div className="_ComposerLayoutBody_5est5_2" data-composer-layout={layout} data-composer-body="">
         {!!attachments.items.length && <div className="yard-source-attachment-row" data-composer-attachments="" data-composer-spacing="default" data-visible-attachments="">
           {attachments.items.map(row => <AttachmentCard key={row.id} name={row.name} file={row.file} hostId={hostId}
+            source={row.source}
             error={row.error} retry={() => attachments.retry(row.id)}
             pastedText={row.pastedText ?? row.file?.pastedText}
             restoreText={status === 'idle' ? () => restorePastedText(row.id) : undefined}
@@ -994,15 +1308,14 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
           <ComposerToolbar ref={toolbar} key={stream?.threadId ?? projectId ?? 'new'} options={options} usage={usage} disabled={status !== 'idle' || !!draftSource && !stream} />
           {options.mode === 'plan' && <button type="button" className="yard-source-plan-mode" aria-label="Turn off plan mode"
             disabled={commandDisabled || settingsDisabled || !!activeTurn} onClick={() => void options.chooseMode('default')}>Plan <X size={12} aria-hidden /></button>}
-          {!compact && (overflowing || expanded) && <button type="button" className="yard-source-composer-expand"
+          {!compact && (expandable || expanded) && <button type="button" className="yard-source-composer-expand"
             aria-label={expanded ? 'Collapse text input' : 'Expand text input'} title={expanded ? 'Collapse text input' : 'Expand text input'}
             aria-expanded={expanded} aria-controls={editorId} onMouseDown={event => event.preventDefault()}
             onClick={() => setExpanded(value => !value)}>
             {expanded ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
           </button>}
-          <button type="button" aria-label="Dictate" className="yard-source-dictate" disabled>
-            <Mic size={16} aria-hidden="true" />
-          </button>
+          <DictationButton className="yard-source-dictate" scope={JSON.stringify([scope, hostId])} disabled={commandDisabled}
+            onText={text => dictationBuffer.current?.append(text)} />
           {activeTurn && !hasInput ? <button type="button" title="Stop generating" aria-label="Stop generating" className="yard-source-send"
             disabled={stopping === activeTurn} onClick={() => void stop(activeTurn).catch(error =>
               setFailure(error instanceof Error ? error.message : String(error)))}>

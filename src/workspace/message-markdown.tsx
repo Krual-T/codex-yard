@@ -3,20 +3,23 @@ import { CodeXml, WrapText } from 'lucide-react';
 import type { Token, Tokens } from 'marked';
 import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { rendererAssets } from '../native/renderer-assets.ts';
+import type { highlightCode } from './code-highlighter.ts';
 import { MessageCopy } from './message-copy.tsx';
-import { fileFromLink, type OutputFile } from './output-types.ts';
+import { fileFromLink, validPluginId, type OutputFile } from './output-types.ts';
 import type { MessageDirective } from './message-directives.ts';
 import { messageLinkTarget } from './message-link-target.ts';
 import { NativeMessageDirective, NativeOutputCards, SpecialMessageLink } from './message-native-content.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
+import './code-highlighting.css';
 import './message-links.css';
 import type { EditableImage } from './image-edit-model.ts';
 import { HtmlCodePreview, MathFormula, MermaidDiagram } from './markdown-rich-content.tsx';
 import { Visualization } from './visualization.tsx';
 import { ImagePreview } from './conversation-images.tsx';
+import { useFileContextMenu } from './file-context-menu.tsx';
 
 export const WorkspaceOutputLinks = createContext<{ cwd: string; hostId?: string; threadId?: string; open(file: OutputFile): void; openPage?(url: string): void;
+  reveal?(file: OutputFile): void;
   appendPrompt?(text: string): void;
   openImages?(images: readonly EditableImage[], selectedId: string): void } | null>(null);
 const StreamingMarkdown = createContext(false);
@@ -25,7 +28,8 @@ const MarkdownLinkContent = createContext(false);
 const languages: Record<string, string> = { sh: 'Bash', bash: 'Bash', shell: 'Bash', ts: 'TypeScript', typescript: 'TypeScript',
   js: 'JavaScript', javascript: 'JavaScript', py: 'Python', python: 'Python', json: 'JSON', css: 'CSS', html: 'HTML' };
 const codeControl = 'inline-grid size-9 shrink-0 place-items-center rounded-full text-default leading-5 hover:bg-primary-ghost-hover focus-visible:ring-2 focus-visible:ring-ring';
-type HighlightCode = (code: string, language: string) => { html: string; language: string };
+declare const __yardCodeHighlighterUrl: string;
+type HighlightCode = typeof highlightCode;
 
 function hasOpenFence(raw: string) {
   const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
@@ -53,21 +57,27 @@ function highlightedCode(highlight: HighlightCode, code: string, language: strin
 
 function CodeBlock({ token }: { token: Tokens.Code }) {
   const streaming = useContext(StreamingMarkdown);
+  const language = token.lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? '';
+  const complete = !streaming || !hasOpenFence(token.raw);
+  const surface = <CodeSurface token={token} language={language} complete={complete} />;
+  return complete && (language === 'mermaid' || language === 'mmd')
+    ? <MermaidDiagram code={token.text} fallback={surface} />
+    : surface;
+}
+
+function CodeSurface({ token, language, complete }: { token: Tokens.Code; language: string; complete: boolean }) {
   const [wrap, setWrap] = useState(false);
   const [highlight, setHighlight] = useState<HighlightCode>();
-  const language = token.lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? '';
-  const diagram = language === 'mermaid' || language === 'mmd';
-  const previewable = diagram || language === 'html' || language === 'svg';
-  const complete = !streaming || !hasOpenFence(token.raw);
-  const [source, setSource] = useState(!diagram);
-  const [previewVisited, setPreviewVisited] = useState(diagram);
+  const previewable = language === 'html' || language === 'svg';
+  const [source, setSource] = useState(true);
+  const [previewVisited, setPreviewVisited] = useState(false);
   const showingPreview = previewable && !source && complete;
   const name = (Object.hasOwn(languages, language) ? languages[language] : language) || 'Code';
   const canHighlight = !!language && token.text.length <= 64 * 1024;
   useEffect(() => {
     if (!canHighlight || highlight) return;
     let mounted = true;
-    void import(rendererAssets.codeHighlighter).then((module: { highlightCode: HighlightCode }) => {
+    void (import(__yardCodeHighlighterUrl) as Promise<typeof import('./code-highlighter.ts')>).then(module => {
       if (mounted) setHighlight(() => module.highlightCode);
     }).catch(() => {});
     return () => { mounted = false; };
@@ -86,16 +96,15 @@ function CodeBlock({ token }: { token: Tokens.Code }) {
           aria-label={wrap ? 'Disable word wrap' : 'Enable word wrap'} aria-pressed={wrap} onClick={() => setWrap(value => !value)}>
           <WrapText size={16} aria-hidden="true" />
         </button>
-        {(!streaming || !hasOpenFence(token.raw)) && <MessageCopy label="Copy code" text={token.text} className={codeControl} />}
+        {complete && <MessageCopy label="Copy code" text={token.text} className={codeControl} />}
       </div>
     </div>
     {previewVisited && complete && <div hidden={!showingPreview} inert={!showingPreview}>
-      {diagram ? <MermaidDiagram code={token.text} /> :
-        <HtmlCodePreview html={token.text} />}
+      <HtmlCodePreview html={token.text} />
     </div>}
     <div className="text-size-chat overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset _Source_fab4p_2 px-4 pt-0 pb-3 md:px-5"
       dir="ltr" data-code-block-source="true" hidden={showingPreview} inert={showingPreview}>
-      <code className={'block text-size-code _CodeContent_113q4_1 ' + (wrap ? 'whitespace-pre-wrap!' : 'whitespace-pre!')}>{code}</code>
+      <code className={'yard-syntax block text-size-code _CodeContent_113q4_1 ' + (wrap ? 'whitespace-pre-wrap!' : 'whitespace-pre!')}>{code}</code>
     </div>
   </div>;
 }
@@ -113,10 +122,17 @@ function markup(tokens: Token[]): ReactNode {
 
 function MessageLink({ token }: { token: Tokens.Link }) {
   const workspace = useContext(WorkspaceOutputLinks);
+  const fileMenu = useFileContextMenu();
   const special = messageLinkTarget(token.href, token.text);
   const href = special?.kind === 'external' ? special.href : externalLink(token.href);
   const file = !href && fileFromLink(token.href, workspace?.cwd ?? '');
   const text = <MarkdownLinkContent value>{markup(token.tokens)}</MarkdownLinkContent>;
+  if (token.href.startsWith('plugin://') && validPluginId(token.href.slice(9)) && token.text.startsWith('@')) {
+    return <span className="_Mention_a4hbb_2 yard-source-output-mention" data-appearance="inline-mention"
+      data-tone="accent" data-font-weight="medium" data-layout="inline-flow" plugin-mention-path={token.href}>
+      <span aria-hidden="true" />{decodeHTML(token.text.slice(1))}
+    </span>;
+  }
   if (special && special.kind !== 'external') return <SpecialMessageLink href={token.href} label={token.text}>{text}</SpecialMessageLink>;
   const mention = (image?: boolean) => <span className="_Mention_a4hbb_2" data-appearance="inline-mention"
     data-font-weight="medium" data-layout="inline-flow" data-tone="accent" data-underline-on-hover="">
@@ -134,12 +150,19 @@ function MessageLink({ token }: { token: Tokens.Link }) {
     }}>
     {mention()}
   </a>;
-  if (file && workspace) return <span role="button" tabIndex={0}
+  if (file && workspace) {
+    const open = () => workspace.open(file);
+    const actions = { file, hostId: workspace.hostId ?? 'local', open,
+      reveal: workspace.reveal ? () => workspace.reveal!(file) : undefined };
+    return <span role="button" tabIndex={0} aria-haspopup="menu"
     className="yard-source-message-file-link yard-source-message-link _InlineMentionFocusRing_1fgd0_2"
     data-inline-mention-interactive="" data-file-reference="true" title={file.name}
+    onContextMenu={event => fileMenu(event, actions)}
     onKeyDown={event => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); workspace.open(file); }
-    }} onClick={() => workspace.open(file)}>{mention(file.preview === 'image')}</span>;
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      else fileMenu(event, actions);
+    }} onClick={open}>{mention(file.preview === 'image')}</span>;
+  }
   return <span>{text}</span>;
 }
 
@@ -216,6 +239,12 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, lex, stream
 }) {
   const tokens = useMemo(() => lex(text), [lex, text]);
   return <StreamingMarkdown value={streaming}>{markup(tokens)}<NativeOutputCards tokens={tokens} /></StreamingMarkdown>;
+});
+
+export const MarkdownFileBlocks = memo(function MarkdownFileBlocks({ tokens, partial }: { tokens: Token[]; partial: boolean }) {
+  return <div className="yard-source-message-markdown _MarkdownRoot_1fgd0_2" data-markdown-text-style="assistant-message" dir="auto">
+    <StreamingMarkdown value={partial}>{markup(tokens)}<NativeOutputCards tokens={tokens} /></StreamingMarkdown>
+  </div>;
 });
 
 function MarkdownImage({ token }: { token: Tokens.Image }) {

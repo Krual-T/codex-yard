@@ -1,24 +1,13 @@
 import { CornerDownRight, ListEnd, MessageSquarePlus, Pencil, Play, Send, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { record } from '../native/protocol.ts';
-import { attachedPrompt, type PromptAttachment } from './composer-input.ts';
+import { recoverableQueuedPrompt } from './composer-input.ts';
 import { followUpMode, listQueuedSubmissions, type FollowUpMode, type QueuedSubmission } from './host.ts';
 import { ToolMenu, ToolMenuItem } from './new-tab-tools.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 
 export function queuedPrompt(submission: QueuedSubmission) {
-  const items = submission.input.map(record);
-  const text = items.filter(item => item.type === 'text' && typeof item.text === 'string').map(item => item.text).join('\n');
-  const parsed = attachedPrompt(text);
-  const attachments: PromptAttachment[] = [...parsed.attachments];
-  let editable = true;
-  for (const item of items) {
-    if (item.type === 'localImage' && typeof item.path === 'string' && item.path.startsWith('/')) {
-      const path = item.path;
-      if (!attachments.some(entry => entry.path === path)) attachments.push({ path, name: path.split('/').at(-1) || path, image: true });
-    } else if (item.type !== 'text' || Array.isArray(item.text_elements) && item.text_elements.length) editable = false;
-  }
-  return { text: parsed.text, attachments, editable };
+  return recoverableQueuedPrompt(submission.input);
 }
 
 export function useQueuedMessages(threadId: string | undefined, hostId: string) {

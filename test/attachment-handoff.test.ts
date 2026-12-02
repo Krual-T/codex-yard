@@ -9,6 +9,22 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { copyAttachment, handoffAttachments } from '../src/native/attachment-handoff.ts';
 import { createSharedBackendForwarder } from '../src/native/shared-backend.ts';
 import { attachedPrompt, composerInput } from '../src/workspace/composer-input.ts';
+import { referenceTextElements } from '../src/workspace/composer-references.ts';
+
+test('audio handoff preserves native bytes paths and rebases reference annotations after the envelope changes', async () => {
+  const file = { name: '录音.wav', path: 'C:\\Temp\\录音.wav', image: false, audio: true };
+  const text = '请听录音，并参考 [@说明](/project/说明.md)';
+  let copies = 0;
+  const result = await handoffAttachments({ method: 'turn/start', params: { input: composerInput(text, [file]) } }, async () => {
+    copies++; return '/persist/longer-directory/录音.wav';
+  }) as { params: { input: { type: string; text: string; text_elements: unknown[]; path?: string }[] } };
+  assert.equal(copies, 1);
+  assert.deepEqual(result.params.input[1], { type: 'localAudio', path: '/persist/longer-directory/录音.wav' });
+  const prompt = attachedPrompt(result.params.input[0]!.text);
+  assert.equal(prompt.text, text);
+  assert.equal(prompt.attachments[0]?.audio, true);
+  assert.deepEqual(result.params.input[0]!.text_elements, referenceTextElements(result.params.input[0]!.text));
+});
 
 for (const method of ['turn/start', 'turn/steer', 'thread/queue/add']) {
   test(`${method} preserves a pasted request when handing off its Windows file`, async t => {

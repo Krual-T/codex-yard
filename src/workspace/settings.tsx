@@ -8,7 +8,9 @@ import { workspaceThreadRoute } from '../native/history-startup.ts';
 import { request, sendHostMessage, writeAtom } from './host.ts';
 import { failureText, fetchHost, PageDialog, PageError, PageSection, SettingRow, Toggle, usePageData, type WorkspacePageProps } from './page-controls.tsx';
 import { HooksSettings, McpSettings, PluginInventory, TextFileDialog } from './plugins.tsx';
-import { usePreference, writePreference } from './preferences.ts';
+import { defaultTheme, fontFamilyValue, themePalette, themeSetting, usePreference, writePreference,
+  type ThemePalette, type ThemeVariant } from './preferences.ts';
+import { threadDisplayTitle } from './composer-input.ts';
 
 installModelProviders(React);
 installBrowserNotifications(React);
@@ -67,12 +69,52 @@ function AppearanceSettings() {
     <PreferenceRow label="Theme" setting="appearanceTheme" fallback="system" options={[
       ['system', 'System'], ['light', 'Light'], ['dark', 'Dark'],
     ]} />
+    <div className="yard-theme-palettes"><ThemeEditor theme="light" /><ThemeEditor theme="dark" /></div>
     <PreferenceRow label="UI font size" setting="sansFontSize" fallback={14} numeric={{ min: 11, max: 24 }} />
     <PreferenceRow label="Code font size" setting="codeFontSize" fallback={12} numeric={{ min: 10, max: 24 }} />
     <PreferenceRow label="Reduce motion" setting="reduced-motion-preference" fallback="system" options={[
       ['system', 'Follow system'], ['on', 'Reduce motion'], ['off', 'Off'],
     ]} />
   </PageSection>;
+}
+
+function ThemeEditor({ theme }: { theme: ThemeVariant }) {
+  const setting = themeSetting(theme);
+  const value = themePalette(theme, usePreference<Partial<ThemePalette> | null>(setting, null));
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const title = theme === 'light' ? 'Light theme' : 'Dark theme';
+  async function save(next: ThemePalette | null) {
+    setBusy(true); setError('');
+    try { await writePreference(setting, next); }
+    catch (error) { setError(failureText(error)); }
+    finally { setBusy(false); }
+  }
+  const fonts = [['uiFontFamily', 'UI font', 'inherit'], ['codeFontFamily', 'Code font', 'monospace']] as const;
+  return <fieldset className="yard-theme-palette" aria-label={title} disabled={busy}>
+    <legend>{title}</legend>
+    <div className="yard-theme-preview" style={{ backgroundColor: value.background, color: value.foreground,
+      fontFamily: value.uiFontFamily || 'var(--font-sans-default)' }}>
+      <span style={{ color: value.accent }}>Aa</span> Codex
+      <code style={{ fontFamily: value.codeFontFamily || 'var(--font-mono-default)' }}>code</code>
+    </div>
+    {([['accent', 'Accent'], ['background', 'Background'], ['foreground', 'Foreground']] as const).map(([key, label]) =>
+      <label key={key}>{label}<span><input aria-label={title + ' ' + label} type="color" value={value[key]}
+        onChange={event => void save({ ...value, [key]: event.currentTarget.value })} /><code>{value[key].toUpperCase()}</code></span></label>)}
+    {fonts.map(([key, label, fallback]) => <label key={key}>{label}<input aria-label={title + ' ' + label}
+      key={value[key]} type="text" maxLength={240} defaultValue={value[key]} placeholder="System"
+      style={{ fontFamily: value[key] || fallback }} list={setting + '-' + key} onBlur={event => {
+        const raw = event.currentTarget.value.trim(), font = fontFamilyValue(raw);
+        if (raw && !font) { setError('Enter one or more font family names.'); return; }
+        if (font !== value[key]) void save({ ...value, [key]: font });
+      }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
+      <datalist id={setting + '-' + key}>{(key === 'uiFontFamily'
+        ? ['Segoe UI', 'Arial', 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC']
+        : ['SF Mono', 'Cascadia Code', 'JetBrains Mono', 'Consolas', 'Menlo', 'Liberation Mono'])
+        .map(font => <option key={font} value={font} />)}</datalist></label>)}
+    <button type="button" disabled={Object.keys(value).every(key => value[key as keyof ThemePalette] === defaultTheme[theme][key as keyof ThemePalette])}
+      onClick={() => void save(null)}>Reset {title.toLowerCase()}</button>
+    <PageError error={error} />
+  </fieldset>;
 }
 
 function ConfigurationSettings({ hostId, cwd }: { hostId: string; cwd?: string }) {
@@ -136,7 +178,7 @@ function ArchivedSettings({ hostId, navigate }: { hostId: string; navigate(route
     {!data.value && !data.error && <p role="status">Loading archived chats…</p>}
     {data.value?.data.length === 0 && <p>No archived chats.</p>}
     {data.value?.data.map(thread => <SettingRow key={thread.id} label={<button type="button" className="yard-page-text-button" onClick={() => navigate(workspaceThreadRoute(hostId, thread.id))}>
-      {thread.name ?? thread.title ?? thread.preview ?? 'Untitled chat'}</button>} control={<button type="button" disabled={busy} onClick={() => void unarchive(thread.id)}>Unarchive</button>} />)}
+      {threadDisplayTitle(thread.name ?? thread.title, thread.preview, 'Untitled chat')}</button>} control={<button type="button" disabled={busy} onClick={() => void unarchive(thread.id)}>Unarchive</button>} />)}
     <div className="yard-page-inline">{cursor && <button type="button" onClick={() => setCursor(null)}>First page</button>}
       {data.value?.nextCursor && <button type="button" onClick={() => setCursor(data.value!.nextCursor)}>Next page</button>}</div>
   </PageSection>;

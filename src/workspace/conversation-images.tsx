@@ -22,8 +22,9 @@ function ImageThumbnail({ src, open, label = imageLabel }: { src: string; open: 
   </button>;
 }
 
-export function ImagePreview({ image, hostId, close, previous, next, label = imageLabel }: {
+export function ImagePreview({ image, hostId, close, previous, next, label = imageLabel, variant, onDownload }: {
   image: PromptImage; hostId: string; close: () => void; previous?: () => void; next?: () => void; label?: string;
+  variant?: 'diagram'; onDownload?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -70,7 +71,7 @@ export function ImagePreview({ image, hostId, close, previous, next, label = ima
   }
 
   return <dialog ref={dialog} role="dialog" className="yard-source-image-preview" aria-label="Image preview"
-    data-gallery={Boolean(previous || next)}
+    data-gallery={Boolean(previous || next)} data-variant={variant}
     onClose={close} onClick={event => { if (event.currentTarget === event.target) dialog.current?.close(); }}
     onKeyDown={event => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -81,7 +82,7 @@ export function ImagePreview({ image, hostId, close, previous, next, label = ima
     <h2 className="sr-only">Image preview</h2>
     <div className="yard-source-image-preview-toolbar">
       <button type="button" aria-label="Download image" title="Download image" disabled={failed === src}
-        onClick={download}><Download size={16} /></button>
+        onClick={onDownload ?? download}><Download size={16} /></button>
       <button type="button" ref={closeButton} aria-label="Close image preview" title="Close image preview"
         onClick={() => dialog.current?.close()}><X size={18} /></button>
     </div>

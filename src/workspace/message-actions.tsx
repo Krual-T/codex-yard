@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import './message-actions.css';
 
-export function MessageActions({ children }: { children: ReactNode }) {
+export function MessageActions({ children, className = 'yard-source-message-actions', tooltipClassName = '' }: {
+  children: ReactNode; className?: string; tooltipClassName?: string;
+}) {
   const timer = useRef<number | undefined>(undefined);
   const current = useRef<HTMLButtonElement | undefined>(undefined);
   const tooltip = useRef<HTMLSpanElement>(null);
@@ -48,15 +50,16 @@ export function MessageActions({ children }: { children: ReactNode }) {
     };
   }, [anchor]);
 
-  return <div className="yard-source-message-actions"
+  return <div className={className}
     onPointerOver={event => { if (event.pointerType === 'mouse') queueHint(event.target); }}
     onPointerOut={event => {
       if (current.current && !(event.relatedTarget instanceof Node && current.current.contains(event.relatedTarget))) clearHint();
     }}
     onFocus={event => { if (event.target.matches(':focus-visible')) queueHint(event.target); }}
     onBlur={event => { if (current.current?.contains(event.target)) clearHint(); }}
+    onPointerDownCapture={() => { if (current.current) clearHint(); }}
     onKeyDown={event => { if (event.key === 'Escape') clearHint(); }}>
     {children}
-    {anchor && <span ref={tooltip} popover="manual" role="tooltip" className="yard-source-message-tooltip" />}
+    {anchor && <span ref={tooltip} popover="manual" role="tooltip" className={'yard-source-message-tooltip ' + tooltipClassName} />}
   </div>;
 }

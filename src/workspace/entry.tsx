@@ -6,6 +6,7 @@ import { compareStartupThreads, reconcileSidebarThread, sidebarActivity, visible
 import { installMobileInput } from '../native/mobile-input.ts';
 import { activeTurnBeforeArchive, archiveThread, browserAtoms, forkConversation, initialHistory, interruptTurn, olderSidebar, onSidebarChanged, onThreadName, readSidebarThread, remoteHosts, renameThread, selectLocalProject, sendExistingThread, sendHostMessage, sendNewThread, setThreadPinned, sidebar, sidechats, updateSidebarProject, WorkspaceRequestError, type SidebarChange } from './host.ts';
 import { Composer, moveComposerDraft, type ComposerHandle } from './composer.tsx';
+import { threadDisplayTitle } from './composer-input.ts';
 import { AsyncQuestionsProvider } from './async-questions.tsx';
 import { HomePendingMessages, Transcript, useConversation } from './conversation.tsx';
 import type { ConversationView } from './conversation.tsx';
@@ -25,6 +26,8 @@ import { startWorkspacePreferences } from './preferences.ts';
 import { type WorkspaceCommand } from './workspace-search.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { WorkspaceOutputLinks } from './message-markdown.tsx';
+import { FileContextMenuProvider } from './file-context-menu.tsx';
+import { ScopedComposerContext } from './composer-context.tsx';
 import { WorkspaceMessageActions } from './message-native-content.tsx';
 import { SidebarSplitter } from './sidebar-splitter.tsx';
 import { useSidebarGesture } from './sidebar-gesture.ts';
@@ -105,6 +108,10 @@ function App() {
   const terminalKey = route ?? 'home:' + (projectId ?? '');
   const [terminalSessions, setTerminalSessions] = useState(() => new Map<string, WorkspaceTerminalSession>());
   const generation = useRef(0);
+  const [newChatSend, setNewChatSend] = useState<number>();
+  // The original editor keeps a recovery copy of the submitted draft. Wait
+  // for its send to settle before a fresh home editor reads that copy.
+  const returningToPendingSend = !id && newChatSend !== undefined && newChatSend !== generation.current;
   const workspace = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const [suggestedPrompt, setSuggestedPrompt] = useState<{ text: string }>();
@@ -395,7 +402,7 @@ function App() {
       if (stream.hostId === 'local') {
         const item: StartupThread = { id: thread.id, projectId: thread.projectId ?? null,
           recencyAt: thread.recencyAt ?? thread.updatedAt ?? thread.createdAt,
-          title: (thread.name?.trim() || thread.preview?.trim().split('\n')[0] || 'New chat').slice(0, 240) };
+          title: threadDisplayTitle(thread.name, thread.preview).slice(0, 240) };
         unlistedThreads.current.set(thread.id, item);
         setData(data => recentThread(data, item));
       }
@@ -467,7 +474,8 @@ function App() {
   }
   const threadSidebar = hostId === 'local' ? data : snapshots.get(hostId)?.data;
   const selectedThread = threadSidebar?.threads.find(thread => thread.id === id);
-  const title = route ? names.get(route) ?? page?.thread?.name ?? selectedThread?.title : undefined;
+  const title = route ? names.get(route) ?? (page?.thread?.name?.trim() || selectedThread?.title ||
+    (page?.thread ? threadDisplayTitle(page.thread.name, page.thread.preview) : undefined)) : undefined;
   const threadProject = threadSidebar?.projects.find(project => project.id === (page?.thread?.projectId ?? selectedThread?.projectId));
   const localThreadProjectId = id && hostId === 'local' ? threadProject?.id : undefined;
   useEffect(() => {
@@ -543,6 +551,8 @@ function App() {
         })()}
       </Suspense></div>}
       {chatMounted && <div className="yard-source-workspace" ref={workspace} hidden={toolPage} inert={toolPage || (mobile && sidebarOpen)} aria-hidden={toolPage || (mobile && sidebarOpen)}>
+      <ScopedComposerContext scope={id ? conversationScope(id, hostId) : 'new-conversation'} hostId={hostId} threadId={id}
+        insertReference={reference => composer.current?.insertReference(reference)} appendPrompt={text => composer.current?.appendPrompt(text)}>
       <WorkspaceMessageActions value={{ navigate, suggestTask: text => { navigate('/'); setSuggestedPrompt({ text }); } }}>
       <McpAppTabs value={id ? mcpAppTabs : null}>
       {id && title && <HeaderChatActions key={'header:' + route} pinned={threadSidebar?.pinnedIds.includes(id) ?? false}
@@ -561,6 +571,7 @@ function App() {
         {!id && data && !homeDestinationKnown && <p role="status">Choose a project for this chat.</p>}
         {stream ? <WorkspaceOutputLinks value={
           { cwd: page?.thread?.cwd ?? '', hostId, threadId: stream.threadId, open: file => panels.current?.openOutput(file), openPage: url => panels.current?.openPage(url),
+            reveal: file => panels.current?.revealOutput(file),
             appendPrompt: text => composer.current?.appendPrompt(text),
             openImages: (images, selectedId) => panels.current?.openImages(images, selectedId, { composer: () => composer.current, stream,
               turns: page?.turns, readHistory: () => imageHistory.current, title }) }}>
@@ -576,7 +587,7 @@ function App() {
           </> : 'What should we build?'}</div>
         </div></HomePendingMessages>}
         <div className="yard-source-composer">
-          <Composer ref={composer} key={route ?? '/'} scope={id ? hostId === 'local' ? id : hostId + ':' + id : 'new-conversation'} label={id ? 'Work with Codex' : 'Do anything'}
+          {!returningToPendingSend && <Composer ref={composer} key={route ?? '/'} scope={id ? hostId === 'local' ? id : hostId + ':' + id : 'new-conversation'} label={id ? 'Work with Codex' : 'Do anything'}
             openGoal={(threadId, hostId) => panels.current?.openGoal(threadId, hostId)}
             stream={stream} historyTurns={page?.turns} projectId={id ? undefined : projectId} destinationKnown={!!id || homeDestinationKnown}
             openChanges={id && hostId === 'local' ? openChanges : undefined}
@@ -592,30 +603,43 @@ function App() {
             } : undefined : homeDestinationKnown ? async (text, permissionChoice, attachments, clientUserMessageId, options) => {
               const sendingGeneration = generation.current;
               const stillComposing = () => generation.current === sendingGeneration && currentRoute() === '/';
+              setNewChatSend(sendingGeneration);
               let prepared: TurnStream | undefined;
               try {
-                const { thread, turn } = await sendNewThread(projectId, text, stillComposing, id => {
+                const { thread, turn } = await sendNewThread(projectId, text, id => {
+                  if (!stillComposing()) return;
                   prepared = new TurnStream(id);
                   prepared.connect();
                 }, permissionChoice, attachments, clientUserMessageId, options);
-                prepared!.acknowledge(turn);
-                if (clientUserMessageId) pendingMessages.move('new-conversation', conversationScope(thread.id, 'local'), clientUserMessageId, turn.id);
+                prepared?.acknowledge(turn);
+                if (stillComposing()) pendingMessages.move('new-conversation', conversationScope(thread.id, 'local'), clientUserMessageId, turn.id);
                 const item: StartupThread = { id: thread.id, projectId: thread.projectId ?? projectId ?? null,
                   active: true, recencyAt: thread.recencyAt ?? thread.updatedAt ?? thread.createdAt,
-                  title: thread.name?.trim() || text.trim().split('\n')[0]!.slice(0, 240) || attachments[0]?.name || thread.preview?.trim() || 'New chat' };
+                  title: threadDisplayTitle(thread.name, thread.preview || text,
+                    attachments[0]?.pastedText?.preview || attachments[0]?.name).slice(0, 240) };
                 unlistedThreads.current.set(thread.id, item);
                 setData(data => recentThread(data, item));
                 return async () => {
-                  if (!stillComposing()) { prepared!.disconnect(); return; }
-                  await moveComposerDraft('new-conversation', conversationScope(thread.id, 'local'));
-                  if (!stillComposing()) { prepared!.disconnect(); return; }
-                  navigate(workspaceThreadRoute('local', thread.id), { stream: prepared!, seed: { thread, turns: [], nextCursor: null } });
+                  try {
+                    if (!prepared || !stillComposing()) return;
+                    await moveComposerDraft('new-conversation', conversationScope(thread.id, 'local'));
+                    if (!stillComposing()) return;
+                    navigate(workspaceThreadRoute('local', thread.id), { stream: prepared, seed: { thread, turns: [], nextCursor: null } });
+                    prepared = undefined;
+                  } finally {
+                    prepared?.disconnect();
+                    setNewChatSend(undefined);
+                  }
                 };
               } catch (error) {
                 prepared?.disconnect();
+                setNewChatSend(undefined);
+                if (!stillComposing()) setFault(error instanceof WorkspaceRequestError && error.uncertain
+                  ? 'Yard did not confirm the new chat. Check the sidebar before sending again.'
+                  : 'Could not send the first message. Your draft is in New chat. ' + (error instanceof Error ? error.message : String(error)));
                 throw error;
               }
-            } : undefined} />
+            } : undefined} />}
         </div>
         </AsyncQuestionsProvider>
         {[...terminalSessions].map(([key, session]) => <TerminalPanel key={session.sessionId} session={session} visible={key === terminalKey}
@@ -626,11 +650,13 @@ function App() {
         subagents={subagents}
         attachSource={() => composer.current?.openAttachmentPicker()}
         appendPrompt={text => composer.current?.appendPrompt(text)}
+        insertReference={reference => composer.current?.insertReference(reference)}
         insertPlugin={plugin => composer.current?.insertPlugin(plugin)}
         openBottomTerminal={() => { if (!terminalSessions.has(terminalKey)) toggleTerminal(); }}
         createOutput={type => composer.current?.appendOutput(type)} />}
       </McpAppTabs>
       </WorkspaceMessageActions>
+      </ScopedComposerContext>
       </div>}
     </div>
     <button type="button" className="yard-source-sidebar-dismiss" aria-label="Close sidebar" tabIndex={-1}
@@ -647,4 +673,4 @@ const width = stored['sidebar-width'];
 if (typeof width === 'number' && Number.isFinite(width)) html.style.setProperty('--yard-source-sidebar-width', Math.max(240, Math.min(520, width)) + 'px');
 Object.assign(html.dataset, { codexWindowType: 'electron', windowType: 'electron', codexOs: 'linux', codexWindowChrome: 'application-menu' });
 startWorkspacePreferences();
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<FileContextMenuProvider><App /></FileContextMenuProvider>);

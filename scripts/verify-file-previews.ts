@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import type { Browser, FrameLocator, Page } from 'playwright-core';
+import type { Browser, Download, FrameLocator, Page } from 'playwright-core';
 import type { Page as RpcPage, TurnSummary } from '../lib/codex-protocol.ts';
 import { createNativeWorkbench } from '../src/native/server.ts';
 import { networkScopeKey } from '../src/workspace/document-network-model.ts';
@@ -111,7 +111,8 @@ const nativeCitations = process.argv.includes('--native-citations');
 const answer = '文件预览验收\n\n' + names.map(name => nativeCitations
   ? ':codex-file-citation{path=' + JSON.stringify(join(files, name)) + ' purpose="output"}'
   : `[${name}](${join(files, name)})`).join('\n\n') + (nativeCitations ? [2, 1].map(page =>
-    '\n\n:codex-file-citation{path=' + JSON.stringify(join(files, '文档.pdf')) + ' purpose="source" artifact_kind="document" page_number="' + page + '" label="Reference"}').join('') : '');
+    '\n\n:codex-file-citation{path=' + JSON.stringify(join(files, '文档.pdf')) + ' purpose="source" artifact_kind="document" page_number="' + page + '" label="Reference"}').join('') : '')
+  + (sourceWorkspace ? '\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```' : '');
 const provider = createServer(async (request, response) => {
   for await (const _chunk of request) { /* Consume the scripted fixture request. */ }
   const id = 'preview-response', item = { id: 'preview-message', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: answer, annotations: [] }] };
@@ -158,6 +159,7 @@ try {
   browser = process.env.AGENTS_TEST_BROWSER_WS ? await chromium.connect(process.env.AGENTS_TEST_BROWSER_WS)
     : await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ?? join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   page = await browser.newPage({ viewport: process.argv.includes('--narrow') ? { width: 402, height: 874 } : { width: 1440, height: 1000 } });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   await page.addLocatorHandler(page.getByRole('button', { name: '继续使用当前模型', exact: true }), async button => { await button.click(); });
@@ -170,6 +172,17 @@ try {
     } else await page!.getByRole('region', { name: 'Conversation', exact: true }).getByText('文件预览验收', { exact: true }).waitFor({ timeout: 60000 });
   };
   await openChat();
+  if (sourceWorkspace) {
+    const block = page.getByRole('region', { name: 'Conversation', exact: true }).locator('[data-mermaid-block]');
+    await block.getByRole('img', { name: 'Mermaid diagram', exact: true }).waitFor();
+    await block.hover();
+    await block.getByRole('button', { name: 'Expand diagram', exact: true }).click();
+    const preview = page.getByRole('dialog', { name: 'Image preview', exact: true });
+    await preview.getByRole('img', { name: 'Mermaid diagram', exact: true }).evaluate(image => (image as HTMLImageElement).decode());
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    checks.push('Mermaid from a real CLI reply renders and opens the standalone image preview');
+  }
   const selected = process.argv.slice(2).filter(value => !value.startsWith('--'));
   for (const [index, name] of (selected.length ? selected : names).entries()) {
     const card = page.getByRole('button', { name: '打开 ' + name, exact: true }).first();
@@ -203,7 +216,7 @@ try {
       await frame.getByRole('button', { name: 'CLICK_OK' }).waitFor();
       assert.equal(await frame.locator('body').evaluate(() => { try { return !!parent.document; } catch { return false; } }), false);
       const modes = sourceWorkspace ? page.getByRole('region', { name: 'File preview', exact: true }).locator('.yard-file-toolbar') : page.getByRole('group', { name: 'HTML 显示方式' });
-      const editor = page.locator(sourceWorkspace ? '.yard-source-file-mode pre' : '[data-pierre-editor-surface]');
+      const editor = page.locator(sourceWorkspace ? '.yard-source-file-mode .cm-content' : '[data-pierre-editor-surface]');
       const mode = page.locator(sourceWorkspace ? '.yard-source-file-mode' : '.yard-html-mode');
       await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
       await editor.waitFor();
@@ -242,8 +255,9 @@ try {
         assert.deepEqual(await preview.locator('sup').allTextContents(), ['2', '3']);
         const modes = preview.locator('.yard-file-toolbar');
         await modes.getByRole('button', { name: sourceWorkspace ? 'View source' : '源码', exact: true }).click();
-        await preview.locator('.yard-source-file-text:visible').waitFor();
-        assert.equal((await preview.locator('.yard-source-file-text:visible .yard-source-line-content').allTextContents()).join('').slice(0, -1), await readFile(join(files, name), 'utf8'));
+        const content = preview.locator('.cm-content[contenteditable=true]:visible');
+        await content.waitFor(); await content.press('Control+a'); await content.press('Control+c');
+        await page.waitForFunction(expected => navigator.clipboard.readText().then(value => value === expected), await readFile(join(files, name), 'utf8'));
         await modes.getByRole('button', { name: sourceWorkspace ? 'View preview' : '预览', exact: true }).click();
         checks.push('Markdown metadata and superscripts render through the real CLI; source retains original YAML');
         const embedded = preview.frameLocator('iframe[title="嵌入图解"]');
@@ -284,9 +298,11 @@ try {
         await formula.waitFor();
         assert.equal(await formula.inputValue(), 'name');
         await page.waitForFunction(() => [...document.querySelectorAll('canvas')].some(canvas => canvas.width > 200 && canvas.height > 100));
-        const download = await page.getByRole('link', { name: 'Download file', exact: true }).getAttribute('href');
-        assert.ok(download);
-        assert.equal(await (await page.request.get(new URL(download, page.url()).href)).text(), await readFile(join(files, name), 'utf8'));
+        const downloading: Promise<Download> = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Download file', exact: true }).click();
+        const download = await downloading;
+        assert.equal(download.suggestedFilename(), name);
+        assert.equal(await readFile((await download.path())!, 'utf8'), await readFile(join(files, name), 'utf8'));
         checks.push('CSV renders in the native spreadsheet with the first cell selected and its original data available');
       } else {
         await page.locator('[data-pierre-editor-surface]').waitFor();
@@ -345,6 +361,31 @@ try {
     assert.equal(JSON.parse(await readFile(join(dataDir, 'native-state.json'), 'utf8')).settings[networkScopeKey(hostId, files)], '文档网络');
     await page.screenshot({ path: join(output, 'document-network.png') });
     checks.push('Document network reads Markdown and double links through the selected real CLI host, opens originals and restores its saved folder');
+  }
+  if (sourceWorkspace && process.argv.includes('--floating-chat')) {
+    await openChat();
+    await page.getByText('说明.md', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Enter full screen', exact: true }).click();
+    const floating = page.locator('[data-floating-chat]');
+    const composer = floating.getByRole('textbox', { name: 'Work with Codex', exact: true });
+    const draft = 'Floating CLI fixture.\nRetain this second line.';
+    await composer.fill(draft);
+    await floating.getByRole('button', { name: 'Expand text input', exact: true }).click();
+    await composer.press('End'); await composer.press('Enter');
+    const before = (await app.control.request<RpcPage<TurnSummary>>('thread/turns/list', { threadId: thread.id, itemsView: 'full' })).data.length;
+    await floating.getByRole('button', { name: 'Expand floating chat', exact: true }).click();
+    await floating.getByRole('region', { name: 'Conversation', exact: true }).getByText('文件预览验收', { exact: true }).waitFor();
+    await floating.getByRole('button', { name: 'Minimize floating chat', exact: true }).click();
+    await floating.getByRole('button', { name: 'Restore floating chat', exact: true }).click();
+    assert.match(await composer.innerText(), /Retain this second line/);
+    assert.equal((await app.control.request<RpcPage<TurnSummary>>('thread/turns/list', { threadId: thread.id, itemsView: 'full' })).data.length, before);
+    await composer.press('Control+Enter');
+    await waitUntil(async () => (await app!.control.request<RpcPage<TurnSummary>>('thread/turns/list', { threadId: thread.id, itemsView: 'full' })).data.filter(turn => turn.status === 'completed').length > before);
+    const turns = (await app.control.request<RpcPage<TurnSummary>>('thread/turns/list', { threadId: thread.id, itemsView: 'full' })).data;
+    assert.ok(turns.some(turn => turn.items.some(item => item.type === 'userMessage' && JSON.stringify(item.content).includes('Floating CLI fixture.'))));
+    await page.waitForFunction(() => !document.querySelector('[data-floating-chat] [data-codex-composer]')?.textContent?.trim());
+    await page.screenshot({ path: join(output, 'floating-chat-real-cli.png') });
+    checks.push('real CLI receives Ctrl+Enter from the expanded floating input; Enter, minimize and restore preserve a single unsent draft and one backend turn');
   }
   assert.deepEqual(errors, []);
   const download = await fetch(app.url + '/api/files/download?' + new URLSearchParams({ path: join(files, '大文档.docx') }));

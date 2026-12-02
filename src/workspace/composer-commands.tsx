@@ -2,38 +2,52 @@ import { Fragment as ReactFragment, useEffect, useId, useLayoutEffect, useRef, u
 import type { EditorView } from 'prosemirror-view';
 import { closeHistory } from 'prosemirror-history';
 import { Slice, type Fragment } from 'prosemirror-model';
-import { listComposerPlugins, request } from './host.ts';
+import { listComposerPlugins, readWorkspaceDirectory, request } from './host.ts';
 import { record } from '../native/protocol.ts';
 import { pluginMentionMarkup } from './output-types.ts';
 import { skillMentionMarkup, type ComposerSkill } from './composer-input.ts';
+import { referenceMarkup } from './composer-references.ts';
+import { composerAppChoices, composerFileChoices, composerResourceChoices, composerThreadChoices, type ReferenceChoice } from './composer-catalog.ts';
+import { composerTrigger } from './composer-trigger.ts';
+import { useComposerWebReferences } from './composer-context.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import './composer-commands.css';
 
 export type ComposerCommand = {
   id: string; title: string; description: string; group?: string; aliases?: string[];
-  disabled?: boolean; requiresEmpty?: boolean; insert?: string; run?(): void | Promise<unknown>;
+  disabled?: boolean; requiresEmpty?: boolean; insert?: string; matched?: boolean; run?(): void | Promise<unknown>;
 };
-type MenuState = { source: 'slash' | 'button'; query: string; from?: number; to?: number; empty: boolean };
+type MenuState = { source: 'slash' | 'dollar' | 'mention' | 'button'; query: string; from?: number; to?: number; empty: boolean };
 const commandIcons = {
   files: 'commandFiles', folder: 'projectOpen', model: 'mentionSkill', permissions: 'commandPermissions',
   plan: 'commandPlan', chat: 'tabChat', status: 'commandStatus', mcp: 'commandMcp', init: 'tabFile',
   compact: 'panelCollapse', goal: 'commandGoal',
 } as const;
 
-function slashAtCursor(view: EditorView): MenuState | undefined {
+function triggerAtCursor(view: EditorView): MenuState | undefined {
   const { selection, doc } = view.state;
-  if (!selection.empty || selection.$from.parent.type.name !== 'paragraph') return;
+  if (!selection.empty || !selection.$from.parent.inlineContent || selection.$from.parent.type.spec.code ||
+      selection.$from.marks().some(mark => mark.type.name === 'code')) return;
   const before = selection.$from.parent.textBetween(0, selection.$from.parentOffset, '\0', '\0');
-  const match = /(?:^|\s)\/([^\s/\0]*)$/.exec(before);
+  const match = composerTrigger(before);
   if (!match) return;
-  const from = selection.from - match[1]!.length - 1;
-  return { source: 'slash', query: match[1]!, from, to: selection.from,
+  const from = selection.from - match.query.length - 1;
+  return { source: match.source, query: match.query, from, to: selection.from,
     empty: !doc.textBetween(0, from, '\n').trim() && !doc.textBetween(selection.from, doc.content.size, '\n').trim() };
 }
 
-export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabled, commands, parse, fail }: {
+const referenceGroups = { file: 'Files', directory: 'Folders', thread: 'Chats', app: 'Apps', resource: 'MCP resources', web: 'Web pages' } as const;
+function referenceCommand({ reference, description, matched }: ReferenceChoice): ComposerCommand[] {
+  try {
+    const insert = referenceMarkup(reference);
+    return [{ id: reference.kind + ':' + reference.path, title: reference.label, description,
+      group: referenceGroups[reference.kind], aliases: [reference.path], insert, matched }];
+  } catch { return []; }
+}
+
+export function useComposerCommands({ editor, anchor, scope, cwd, hostId, threadId, disabled, commands, parse, fail }: {
   editor: RefObject<EditorView | null>; anchor: RefObject<HTMLFormElement | null>;
-  scope: string; cwd?: string; hostId: string; disabled: boolean; commands: ComposerCommand[];
+  scope: string; cwd?: string; hostId: string; threadId?: string; disabled: boolean; commands: ComposerCommand[];
   parse(text: string): Fragment;
   fail(message: string): void;
 }) {
@@ -41,16 +55,21 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
   const [menu, setMenu] = useState<MenuState>(), [selected, setSelected] = useState(0);
   const dismissed = useRef<string | undefined>(undefined);
   const [catalog, setCatalog] = useState<{ key: string; commands: ComposerCommand[]; errors: string[]; pending: number }>();
+  const [searched, setSearched] = useState<{ key: string; commands: ComposerCommand[]; errors: string[]; pending: number }>();
   const [revision, setRevision] = useState(0);
-  const key = JSON.stringify([scope, hostId, cwd]), current = useRef(key);
+  const mode = menu?.source === 'dollar' ? 'skills' : menu?.source === 'mention' ? 'references' : menu?.source === 'button' ? 'plugins' : 'commands';
+  const key = JSON.stringify([scope, hostId, cwd, threadId, mode]), current = useRef(key);
   current.current = key;
   const opened = !!menu;
+  const web = useComposerWebReferences(hostId, threadId);
+  const fileToken = useRef(crypto.randomUUID());
   useEffect(() => { setMenu(undefined); setCatalog(undefined); dismissed.current = undefined; }, [scope, hostId]);
   useEffect(() => {
     if (!opened) return;
     let active = true;
-    setCatalog({ key, commands: [], errors: [], pending: 2 });
-    const reads = [
+    const rpc = (method: string, params: Record<string, unknown>) => request(method, params, { hostId });
+    const reads: Promise<ComposerCommand[]>[] = [];
+    if (mode === 'skills' || mode === 'commands') reads.push(
       request('skills/list', { cwds: cwd ? [cwd] : [], forceReload: false }, { hostId }).then(value => {
         const data = record(value).data;
         if (!Array.isArray(data)) throw new Error('Could not load skills');
@@ -63,10 +82,12 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
         }
         return [...skills.values()].map(skill => ({ id: 'skill:' + skill.path, title: skill.name,
           description: skill.description, group: 'Skills', insert: skillMentionMarkup(skill) }));
-      }),
-      listComposerPlugins(cwd, hostId).then(plugins => plugins.map(plugin => ({ id: 'plugin:' + plugin.plugin,
-        title: plugin.label, description: 'Use ' + plugin.label, group: 'Plugins', aliases: [plugin.plugin], insert: pluginMentionMarkup(plugin) }))),
-    ];
+      }));
+    if (mode !== 'skills') reads.push(listComposerPlugins(cwd, hostId).then(plugins => plugins.map(plugin => ({ id: 'plugin:' + plugin.plugin,
+      title: plugin.label, description: 'Use ' + plugin.label, group: 'Plugins', aliases: [plugin.plugin], insert: pluginMentionMarkup(plugin) }))));
+    if (mode === 'references') reads.push(composerAppChoices(rpc, threadId).then(rows => rows.flatMap(referenceCommand)),
+      composerResourceChoices(rpc, threadId).then(rows => rows.flatMap(referenceCommand)));
+    setCatalog({ key, commands: [], errors: [], pending: reads.length });
     for (const read of reads) void read.then(commands => {
       if (active) setCatalog(before => before?.key === key ? { ...before, commands: [...before.commands, ...commands], pending: before.pending - 1 } : before);
     }, error => {
@@ -75,13 +96,39 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
     return () => { active = false; };
   }, [opened, key, revision]);
   const query = menu?.query.toLocaleLowerCase().trim() ?? '';
+  const searchKey = JSON.stringify([key, query]);
+  useEffect(() => {
+    if (!opened || mode !== 'references') { setSearched(undefined); return; }
+    let active = true;
+    setSearched({ key: searchKey, commands: [], errors: [], pending: cwd ? 2 : 1 });
+    const timeout = setTimeout(() => {
+      const rpc = (method: string, params: Record<string, unknown>) => request(method, params, { hostId });
+      const files = !cwd ? undefined : query ? composerFileChoices(rpc, cwd, query, fileToken.current, hostId)
+        : readWorkspaceDirectory(cwd, '', hostId).then(result => result.entries.map(entry => ({
+          reference: { kind: entry.type === 'directory' ? 'directory' as const : 'file' as const, label: entry.name,
+            path: cwd.replace(/\/$/, '') + '/' + entry.path.replace(/\/$/, '') + (entry.type === 'directory' ? '/' : ''), hostId }, description: cwd,
+        })));
+      const reads = [composerThreadChoices(rpc, hostId, query, threadId), ...(files ? [files] : [])];
+      for (const read of reads) void read.then(rows => {
+        if (active) setSearched(before => before?.key === searchKey ? { ...before,
+          commands: [...before.commands, ...rows.flatMap(referenceCommand)], pending: before.pending - 1 } : before);
+      }, error => {
+        if (active) setSearched(before => before?.key === searchKey ? { ...before, errors: [...before.errors, String(error)], pending: before.pending - 1 } : before);
+      });
+    }, 120);
+    return () => { active = false; clearTimeout(timeout); };
+  }, [opened, mode, searchKey, revision]);
   const group = (command: ComposerCommand) => menu?.source === 'button' && command.id === 'goal' ? 'Add' : command.group ?? '';
-  const items = [...commands, ...(catalog?.key === key ? catalog.commands : [])].filter(command =>
+  const items = [...(mode === 'skills' || mode === 'references' ? [] : commands), ...(catalog?.key === key ? catalog.commands : []),
+    ...(mode === 'references' && searched?.key === searchKey ? searched.commands : []),
+    ...(mode === 'references' ? web.flatMap(reference => referenceCommand({ reference, description: reference.path })) : [])].filter(command =>
     (menu?.source === 'button' ? group(command) === 'Add' || group(command) === 'Plugins' : command.group !== 'Add') &&
-    (!command.requiresEmpty || menu?.empty) && (!query || [command.group ? '' : command.id, command.title, command.description, ...(command.aliases ?? [])]
+    (!command.requiresEmpty || menu?.empty) && (!query || command.matched || [command.group ? '' : command.id, command.title, command.description, ...(command.aliases ?? [])]
       .some(value => value.toLocaleLowerCase().includes(query))))
     .sort((a, b) => group(a).localeCompare(group(b)) || a.title.localeCompare(b.title));
   const enabled = items.filter(item => !item.disabled);
+  const pending = catalog?.key !== key || !!catalog.pending || mode === 'references' && (searched?.key !== searchKey || !!searched.pending);
+  const errors = [...(catalog?.key === key ? catalog.errors : []), ...(mode === 'references' && searched?.key === searchKey ? searched.errors : [])];
   const activeItem = enabled[Math.min(selected, Math.max(0, enabled.length - 1))];
 
   function close() {
@@ -89,8 +136,8 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
     setMenu(undefined);
   }
   function update(view: EditorView) {
-    const next = disabled ? undefined : slashAtCursor(view);
-    if (!next) { dismissed.current = undefined; setMenu(before => before?.source === 'slash' ? undefined : before); return; }
+    const next = disabled ? undefined : triggerAtCursor(view);
+    if (!next) { dismissed.current = undefined; setMenu(before => before?.source !== 'button' ? undefined : before); return; }
     if (JSON.stringify(next) === dismissed.current) return;
     setMenu(before => {
       if (JSON.stringify(before) === JSON.stringify(next)) return before;
@@ -102,8 +149,8 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
     if (!view || view.composing || disabled || command.disabled) return;
     const state = view.state;
     const transaction = closeHistory(state.tr);
-    const slash = menu?.source === 'slash' ? slashAtCursor(view) : undefined;
-    if (slash?.from != null && slash.to != null) transaction.delete(slash.from, slash.to);
+    const trigger = menu?.source !== 'button' ? triggerAtCursor(view) : undefined;
+    if (trigger?.from != null && trigger.to != null) transaction.delete(trigger.from, trigger.to);
     if (command.insert) transaction.replaceSelection(new Slice(parse(command.insert + ' '), 0, 0));
     close();
     view.dispatch(transaction.scrollIntoView()); view.focus();
@@ -128,7 +175,7 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
       if (activeItem) { choose(activeItem); return true; }
       // A disabled command, or a skill whose discovery is still pending, must
       // never fall through to sending the slash expression as a user message.
-      if (items.length || catalog?.key !== key || catalog.pending) return true;
+      if (items.length || pending) return true;
     }
     return false;
   }
@@ -176,7 +223,7 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
         else if (menu?.source === 'button') surface.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
       }}>
       {menu && <>
-        <div id={id + '-list'} role="listbox" aria-label="Commands and skills" tabIndex={-1} autoFocus={menu.source === 'button'}
+        <div id={id + '-list'} role="listbox" aria-label={mode === 'references' ? 'References' : mode === 'skills' ? 'Skills' : 'Commands and skills'} tabIndex={-1} autoFocus={menu.source === 'button'}
           className="vertical-scroll-fade-mask"
           aria-activedescendant={activeItem ? id + '-option-' + items.indexOf(activeItem) : undefined}>
           {items.map((command, index) => <ReactFragment key={command.id}>
@@ -185,22 +232,24 @@ export function useComposerCommands({ editor, anchor, scope, cwd, hostId, disabl
             <button type="button" role="option" id={id + '-option-' + index}
               className={activeItem?.id === command.id ? 'opacity-100' : 'menu-row-opacity'}
               aria-selected={activeItem?.id === command.id} aria-label={command.title} disabled={command.disabled}
-              aria-describedby={menu.source === 'slash' || command.id === 'goal' ? id + '-description-' + index : undefined}
+              aria-describedby={menu.source !== 'button' || command.id === 'goal' ? id + '-description-' + index : undefined}
               tabIndex={-1} data-active={activeItem?.id === command.id}
               onPointerMove={() => { const index = enabled.indexOf(command); if (index >= 0) setSelected(index); }}
               onMouseDown={event => event.preventDefault()} onClick={() => choose(command)}>
               <WorkspaceIcon name={command.group === 'Skills' ? 'mentionSkill' : command.group === 'Plugins' ? 'mentionPlugin'
-                : commandIcons[command.id as keyof typeof commandIcons] ?? 'tabFile'}
+                : command.group === 'Apps' ? 'mentionPlugin' : command.group === 'MCP resources' ? 'mentionResource'
+                  : command.group === 'Chats' ? 'tabChat' : command.group === 'Folders' ? 'projectOpen'
+                    : commandIcons[command.id as keyof typeof commandIcons] ?? 'tabFile'}
                 className={command.id === 'mcp' ? 'yard-composer-mcp-icon' : undefined} />
               <span className="yard-composer-command-title">{command.title}</span>
-              {(menu.source === 'slash' || command.id === 'goal') && <span id={id + '-description-' + index}
+              {(menu.source !== 'button' || command.id === 'goal') && <span id={id + '-description-' + index}
                 className="yard-composer-command-description text-codex-description">{command.description}</span>}
             </button>
           </ReactFragment>)}
         </div>
-        {!items.length && <p>No matching commands or skills</p>}
-        {(catalog?.key !== key || catalog.pending > 0) && <p role="status">{menu.source === 'button' ? 'Loading plugins…' : 'Loading skills and plugins…'}</p>}
-        {!!catalog?.errors.length && <p role="alert">{catalog.errors.join(' · ')} <button type="button" onClick={() => setRevision(value => value + 1)}>Retry</button></p>}
+        {!items.length && !pending && <p>{mode === 'references' ? 'No matching references' : mode === 'skills' ? 'No matching skills' : 'No matching commands or skills'}</p>}
+        {pending && <p role="status">{mode === 'references' ? 'Searching references…' : mode === 'skills' ? 'Loading skills…' : menu.source === 'button' ? 'Loading plugins…' : 'Loading skills and plugins…'}</p>}
+        {!!errors.length && <p role="alert">{errors.join(' · ')} <button type="button" onClick={() => setRevision(value => value + 1)}>Retry</button></p>}
       </>}
     </div>,
   };

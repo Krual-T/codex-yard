@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, type Locator } from 'playwright-core';
 import { createNativeWorkbench } from '../src/native/server.ts';
 import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/fake-codex.ts';
 
@@ -45,6 +45,7 @@ const app = await createNativeWorkbench({ port: 0, dataDir: join(root, 'data'), 
   httpFetch: async () => new Response('Offline fixture', { status: 503 }) });
 const browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ??
   join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true,
+  ignoreDefaultArgs: panelTools && !reference ? ['--hide-scrollbars'] : undefined,
   args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' });
 page.setDefaultTimeout(8_000);
@@ -79,6 +80,50 @@ async function viewportAtBoundary() {
   assert.ok(Math.abs(main.x - viewport.x) <= 1 && Math.abs(boundary.x + boundary.width - viewport.x - viewport.width) <= 1,
     'The transcript scroll viewport must meet both conversation pane boundaries.');
 }
+async function verifyScrollbar(node: Locator, name: string, normal: number[]) {
+  const box = await node.boundingBox();
+  assert.ok(box);
+  const width = await node.evaluate(el => {
+    el.scrollTop = 0;
+    return parseFloat(getComputedStyle(el, '::-webkit-scrollbar').width);
+  });
+  assert.ok(await node.evaluate(el => el.scrollHeight > el.clientHeight), name + ' must overflow');
+  const x = Math.floor(box.x + box.width - width / 2), y = Math.floor(box.y + 20);
+  const content = { x: Math.floor(box.x + box.width / 2), y };
+  const pixel = async () => {
+    // Custom scrollbar hover is painted by Chromium after the pointer event.
+    await page.waitForTimeout(120);
+    const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: 'css' });
+    return page.evaluate(async encoded => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(1, 1), context = canvas.getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    }, png.toString('base64'));
+  };
+  await page.mouse.move(0, 0);
+  const idle = await pixel();
+  assert.ok(idle.every((value, index) => Math.abs(value - normal[index]!) <= 8), name + ' paints the expected idle thumb');
+  await page.mouse.move(content.x, content.y);
+  assert.deepEqual(await pixel(), idle, name + ' content hover must keep the normal thumb');
+  await page.mouse.move(x, y);
+  assert.ok((await pixel()).every(value => Math.abs(value - 90) <= 8), name + ' thumb alone must highlight');
+  await snapshot(name + '-scrollbar-hover');
+  await page.mouse.move(content.x, content.y);
+  assert.deepEqual(await pixel(), idle, name + ' must stop highlighting when returning to the content');
+  await page.mouse.move(x, y);
+  await page.mouse.down(); await page.mouse.move(x, y + 50, { steps: 5 }); await page.mouse.up();
+  assert.ok(await node.evaluate(el => el.scrollTop > 0), name + ' thumb can be dragged');
+  await node.evaluate(el => { el.scrollTop = 0; });
+  await page.mouse.move(content.x, content.y);
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(name => {
+    const element = document.querySelector(name === 'sidebar' ? '.yard-source-nav' : '.yard-source-main > .yard-source-transcript');
+    return !!element && element.scrollTop > 0;
+  }, name);
+  checks.push(name + ' scrollbar: content hover, thumb hover, pointer exit, dragging and wheel');
+}
 try {
   await page.addInitScript(() => {
     try { localStorage.setItem('native-atoms', JSON.stringify({ 'show-context-window-usage': true, ...JSON.parse(localStorage.getItem('native-atoms') || '{}') })); } catch {}
@@ -86,23 +131,14 @@ try {
   await page.goto(app.url + '/?initialRoute=' + encodeURIComponent(route), { waitUntil: 'commit' });
   await workspace();
   await snapshot('conversation');
-  if (panelTools) {
+  if (panelTools && !reference) {
     const nav = page.locator('.yard-source-nav');
-    const navBox = await nav.boundingBox(); assert.ok(navBox);
-    await page.mouse.move(navBox.x + navBox.width / 2, navBox.y + 20);
-    assert.equal(await nav.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)');
-    await page.mouse.move(navBox.x + navBox.width - 4, navBox.y + 20);
     assert.equal(await nav.evaluate(node => {
       const rect = node.getBoundingClientRect(); return document.elementFromPoint(rect.right - 4, rect.top + 20) === node;
     }), true,
       'The resize handle must not intercept the sidebar scrollbar.');
-    await snapshot('sidebar-scrollbar-hover');
-    const transcript = page.getByRole('region', { name: 'Conversation', exact: true });
-    const transcriptBox = await transcript.boundingBox(); assert.ok(transcriptBox);
-    await page.mouse.move(transcriptBox.x + transcriptBox.width / 2, transcriptBox.y + transcriptBox.height / 2);
-    assert.equal(await transcript.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor), 'rgb(90, 90, 90)');
-    await page.mouse.move(transcriptBox.x + transcriptBox.width - 4, transcriptBox.y + transcriptBox.height - 12);
-    await snapshot('conversation-scrollbar-hover');
+    await verifyScrollbar(nav, 'sidebar', [230, 230, 230]);
+    await verifyScrollbar(page.getByRole('region', { name: 'Conversation', exact: true }), 'conversation', [235, 235, 235]);
     await page.mouse.move(20, 20);
   }
   const editor = page.getByRole('textbox', { name: 'Work with Codex', exact: true }).first();

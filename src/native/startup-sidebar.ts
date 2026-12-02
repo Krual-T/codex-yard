@@ -4,6 +4,7 @@ import type { ThreadReadState, ThreadResponse } from '../../lib/codex-protocol.t
 import { comparePriorityThreads, threadRecency } from './thread-priority.ts';
 import type { PriorityThread } from './thread-priority.ts';
 import { readProjectAppearance, type ProjectAppearance } from './project-appearance.ts';
+import { threadDisplayTitle } from '../workspace/composer-input.ts';
 
 export interface StartupThread {
   id: string; title: string; projectId: string | null; active?: true; unread?: true; recencyAt?: number;
@@ -149,9 +150,7 @@ export function startupSidebar(threads: ObjectValue[], globals: ObjectValue, rec
     threads: threads.filter(thread => typeof thread.id === 'string' && thread.ephemeral !== true && thread.threadSource !== 'ambient_suggestions')
       .slice(0, 50).sort((a, b) => comparePriorityThreads(a as unknown as PriorityThread, b as unknown as PriorityThread, receipts)).map(thread => {
         const id = String(thread.id), projectId = projectFor(thread);
-        const name = typeof thread.name === 'string' ? thread.name.trim() : '';
-        const preview = typeof thread.preview === 'string' ? thread.preview.trim().split('\n')[0] : '';
-        return { id, title: name || preview || '新对话', projectId,
+        return { id, title: threadDisplayTitle(thread.name, thread.preview, '新对话'), projectId,
           ...(typeof thread.cwd === 'string' ? { cwd: thread.cwd } : {}),
           ...(typeof thread.createdAt === 'number' ? { createdAt: thread.createdAt } : {}),
           ...(receipts[id]?.firstUnread != null ? { unread: true } as const : {}),

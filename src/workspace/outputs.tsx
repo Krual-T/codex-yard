@@ -6,11 +6,13 @@ import { outputTypes, type OutputFile, type OutputType } from './output-types.ts
 import { useConversationAssets } from './use-conversation-assets.ts';
 import type { TurnStream } from './turn-stream.ts';
 import { FileTypeIcon } from './file-type-icon.tsx';
+import { useFileContextMenu } from './file-context-menu.tsx';
 import './conversation-assets.css';
 
-export function Outputs({ create, choose, cwd, turns, hostId, threadId, stream }: {
+export function Outputs({ create, choose, reveal, cwd, turns, hostId, threadId, stream }: {
   create(type: OutputType): void;
   choose(file: OutputFile): void;
+  reveal(file: OutputFile): void;
   cwd?: string;
   turns?: TurnSummary[];
   hostId: string;
@@ -18,6 +20,7 @@ export function Outputs({ create, choose, cwd, turns, hostId, threadId, stream }
   stream?: TurnStream;
 }) {
   const menuId = useId();
+  const fileMenu = useFileContextMenu();
   const panelId = useId();
   const anchor = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -54,11 +57,15 @@ export function Outputs({ create, choose, cwd, turns, hostId, threadId, stream }
     </header>
     <div id={panelId} hidden={!expanded}>
       {files.length ? <ul className="yard-source-output-files">
-        {files.slice(0, limit).map(file => <li key={file.path}>
-          <button type="button" className="hover:bg-primary-ghost-hover" onClick={() => choose(file)} title={file.name}>
+        {files.slice(0, limit).map(file => {
+          const actions = { file, hostId, open: () => choose(file), reveal: () => reveal(file) };
+          return <li key={file.path}>
+          <button type="button" className="hover:bg-primary-ghost-hover" onClick={actions.open} title={file.name}
+            onContextMenu={event => fileMenu(event, actions)} onKeyDown={event => fileMenu(event, actions)}>
             <FileTypeIcon name={file.name} size={14} /><span dir="auto">{file.name}</span>
           </button>
-        </li>)}
+        </li>;
+        })}
       </ul> : !loading && !error && <button type="button" className="yard-source-output-empty" aria-haspopup="menu" aria-expanded={open}
         popoverTarget={menuId} onClick={position}>Create a file or site</button>}
       {files.length > limit && <button type="button" className="yard-source-assets-more" onClick={() => setLimit(value => value + 50)}>

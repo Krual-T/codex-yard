@@ -1,2 +1,40 @@
 .yard-source-tex-preview { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .yard-source-tex-preview > p { flex: none; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: 12px; }
+.yard-source-markdown-page { content-visibility: auto; contain-intrinsic-size: auto 1600px; }
+.yard-source-markdown-page + .yard-source-markdown-page { margin-block-start: 1lh; }
+.yard-file-editor { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; color: var(--color-text-primary); }
+.yard-file-editor-mount { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.yard-file-editor .cm-editor { flex: 1; min-height: 0; min-width: 0; font-size: var(--codex-chat-font-size, 14px); }
+.yard-file-editor .cm-editor.cm-focused { outline: none; }
+.yard-file-editor .cm-scroller { overflow: auto; font-family: var(--font-ui-family); line-height: 1.6; }
+.yard-file-editor .cm-content { min-inline-size: 0; padding: 8px 20px 64px; caret-color: var(--color-text-primary); }
+.yard-file-editor .cm-line { padding-inline: 0; overflow-wrap: anywhere; }
+.yard-file-editor .cm-cursor { border-left: 2px solid var(--color-text-primary); }
+.yard-file-editor .cm-selectionBackground { background: var(--color-background-primary-soft-active) !important; }
+.yard-file-editor[data-mode=source] .cm-scroller { font: var(--yard-code-size, 13px)/1.6 var(--font-mono-default), monospace; }
+.yard-file-editor .yard-md-heading { font-weight: 600; line-height: 1.25; padding-block: .2em; }
+.yard-file-editor .yard-md-h1 { font-size: 1.6em; }
+.yard-file-editor .yard-md-h2 { font-size: 1.4em; }
+.yard-file-editor .yard-md-h3 { font-size: 1.2em; }
+.yard-file-editor .yard-md-h4 { font-size: 1.1em; }
+.yard-file-editor .yard-md-quote { border-inline-start: 4px solid var(--color-border); padding-inline-start: 12px; }
+.yard-file-editor .yard-md-rule { background: linear-gradient(var(--color-border), var(--color-border)) center / 100% 1px no-repeat; }
+.yard-file-editor .yard-md-code { background: var(--color-background-primary-soft); font-family: var(--font-mono-default), monospace; font-size: var(--yard-code-size, 13px); padding-inline: 12px; }
+.yard-file-editor .yard-md-table-row { display: flex; padding-inline: 0; }
+.yard-file-editor .yard-md-table-row:not(.yard-md-table-header) { border-block-start: 1px solid var(--color-border-subtle, var(--color-border)); }
+.yard-file-editor .yard-md-table-cell { flex: 1 1 0; min-inline-size: 0; overflow-wrap: anywhere; padding: 8px 12px; }
+.yard-file-editor .yard-md-table-header .yard-md-table-cell { font-weight: 600; }
+.yard-file-editor .yard-md-table-row .cm-widgetBuffer { display: none; }
+.yard-file-editor .yard-md-table-divider { font-size: 0; line-height: 0; padding: 0; }
+.yard-md-link { color: var(--color-text-info); cursor: pointer; }
+.yard-md-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.yard-file-rendered-widget { display: flow-root; min-width: 0; }
+.yard-file-rendered-widget .yard-source-message-markdown { font-size: inherit; }
+.yard-file-rendered-widget .yard-source-message-markdown > :is(p, pre) { margin-block: 0; }
+.yard-file-rendered-inline { display: inline; }
+.yard-file-rendered-inline .yard-source-message-markdown, .yard-file-rendered-inline .yard-source-message-markdown > p { display: inline; }
+.yard-file-copy { position: absolute; inset-block-start: 6px; inset-inline-end: 16px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--color-text-tertiary); }
+.yard-file-copy:hover { background: var(--color-background-primary-ghost-hover); color: var(--color-text-primary); }
+.yard-file-edit-error { display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--color-border); font-size: 12px; }
+.yard-file-edit-error > span { flex: 1; overflow-wrap: anywhere; }
+.yard-file-edit-error > button { border-radius: 6px; padding: 4px 8px; background: var(--color-background-primary-soft); }

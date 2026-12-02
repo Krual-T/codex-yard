@@ -6,6 +6,7 @@ import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { isRecord } from '../../lib/codex-protocol.ts';
 import { attachedPrompt, composerInput } from '../workspace/composer-input.ts';
+import { referenceTextElements } from '../workspace/composer-references.ts';
 import { fileTransferLimit } from './file-limits.ts';
 
 const execute = promisify(execFile);
@@ -75,17 +76,26 @@ export async function handoffAttachments(message: unknown, stage?: StageAttachme
   const input = [];
   for (const part of message.params.input) {
     if (!isRecord(part)) { input.push(part); continue; }
-    if (part.type === 'localImage' && typeof part.path === 'string') {
+    if ((part.type === 'localImage' || part.type === 'localAudio') && typeof part.path === 'string') {
       input.push({ ...part, path: await path(part.path) });
     } else if (part.type === 'text' && typeof part.text === 'string') {
       const prompt = attachedPrompt(part.text);
       if (!prompt.attachments.some(file => windowsAttachmentPath(file.path))) { input.push(part); continue; }
       if (Array.isArray(part.text_elements) && part.text_elements.length) {
-        throw new Error('This attachment has positional text annotations. Upload it through Yard to preserve the message.');
+        const references = referenceTextElements(part.text);
+        if (part.text_elements.length !== references.length || !part.text_elements.every((element, index) => {
+          const expected = references[index];
+          return isRecord(element) && isRecord(element.byteRange) && expected &&
+            Object.keys(element).every(key => key === 'byteRange' || key === 'placeholder') &&
+            Object.keys(element.byteRange).every(key => key === 'start' || key === 'end') &&
+            element.byteRange.start === expected.byteRange.start && element.byteRange.end === expected.byteRange.end &&
+            element.placeholder === expected.placeholder;
+        })) throw new Error('This attachment has positional text annotations. Upload it through Yard to preserve the message.');
       }
       const files = [];
       for (const file of prompt.attachments) files.push({ ...file, path: await path(file.path) });
-      input.push({ ...part, text: composerInput(prompt.text, files)[0].text });
+      const rewritten = composerInput(prompt.text, files)[0];
+      input.push({ ...part, text: rewritten.text, text_elements: rewritten.text_elements });
     } else input.push(part);
   }
   return staged.size ? { ...message, params: { ...message.params, input } } : message;

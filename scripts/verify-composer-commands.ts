@@ -160,8 +160,11 @@ try {
   await option(skillName).waitFor();
   await page.screenshot({ path: join(evidence, 'slash-desktop.png') });
   await replaceDraft('/status');
-  await waitFor(async () => await menu().getByRole('option').count() === 1 && await option('Status').isVisible(), 'status filtering');
-  await editor().press('ArrowDown'); await editor().press('Enter');
+  await option('Status').waitFor();
+  await menu().getByRole('status').waitFor({ state: 'hidden' });
+  // CLI versions may also expose skills such as create-statusline for /status.
+  // Wait for discovery before testing stable keyboard selection.
+  await editor().press('ArrowDown'); await editor().press('ArrowUp'); await editor().press('Enter');
   await page.getByRole('dialog', { name: 'Conversation status' }).waitFor();
   assert.equal(bodies.length, 0, 'Choosing a command must not send a model request');
   await page.getByRole('dialog', { name: 'Conversation status' }).getByRole('button', { name: 'Close' }).click();
@@ -266,9 +269,15 @@ try {
   assert.equal(bodies.length, count);
   await editor().press('Escape'); await replaceDraft('');
   await page.getByRole('button', { name: 'Stop generating', exact: true }).click();
+  await waitFor(async () => {
+    const current = await app!.control.request<ThreadResponse>('thread/read', { threadId: planId, includeTurns: true });
+    return current.thread.turns?.at(-1)?.status === 'interrupted';
+  }, 'stop receipt before releasing the held model response');
   releaseHeld?.(); releaseHeld = undefined;
   checks.push('A running task disables Compact; Enter cannot send the disabled command or create another request.');
 
+  const dismissNotice = page.getByRole('button', { name: 'Dismiss Full access warning for this session', exact: true });
+  if (await dismissNotice.isVisible()) await dismissNotice.click();
   await page.emulateMedia({ colorScheme: 'dark' }); await page.setViewportSize({ width: 390, height: 844 });
   if (await page.getByRole('button', { name: 'Close sidebar', exact: true }).isVisible()) {
     await page.getByRole('button', { name: 'Close sidebar', exact: true }).click();

@@ -93,10 +93,12 @@ interface Options { port?: number; socketPath?: string; codexHome?: string; data
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.webp': 'image/webp', '.gif': 'image/gif', '.woff2': 'font/woff2', '.woff': 'font/woff',
+  '.webp': 'image/webp', '.gif': 'image/gif', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
   '.wasm': 'application/wasm', '.json': 'application/json', '.mp3': 'audio/mpeg',
 };
 const compress = promisify(gzip);
+const sourceChunkPath = /^\/source-chunks\/(?:(?:output-files|port-forwarding-view|document-network-worker|markdown-file-worker|native-file-tree)-[a-z0-9]+\.js|terminal-runtime-[a-z0-9]+\.(?:js|css)|project-emojis-[a-f0-9]{12}\.json)$/i;
+const markdownAssetPath = /^\/source-markdown\/(?:(?:code-highlight|mermaid|katex|chunk)-[a-z0-9]+\.js|katex-style-[a-z0-9]+\.css|fonts\/KaTeX_[\w-]+-[a-z0-9]+\.(?:woff2?|ttf))$/i;
 const defaultAppLocale = 'zh-CN';
 function workspaceLocale(override: unknown) {
   if (typeof override === 'string') {
@@ -730,7 +732,7 @@ export async function createNativeWorkbench(options: Options = {}) {
         response.end(request.method === 'HEAD' ? undefined : useGzip ? entry.compressed : entry.content);
         return;
       }
-      if (options.sourceWorkspace && /^\/source-chunks\/(?:(?:output-files|port-forwarding-view|document-network-worker|native-file-tree)-[a-z0-9]+\.js|terminal-runtime-[a-z0-9]+\.(?:js|css)|project-emojis-[a-f0-9]{12}\.json)$/i.test(path) &&
+      if (options.sourceWorkspace && (sourceChunkPath.test(path) || markdownAssetPath.test(path)) &&
           (request.method === 'GET' || request.method === 'HEAD')) {
         const chunk = join(projectRoot, '.local', path.slice(1));
         const cached = await rendererCache.load('source:' + chunk, () => readFile(chunk), true);

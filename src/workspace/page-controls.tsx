@@ -36,10 +36,11 @@ export function Toggle({ checked, disabled = false, onChange, ariaLabel }: {
 export function PageError({ error, retry }: { error?: string; retry?(): void }) {
   return error ? <p role="alert" className="yard-page-error">{error}{retry && <> <button type="button" onClick={retry}>Retry</button></>}</p> : null;
 }
-export function PageDialog({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
+export function PageDialog({ title, close, children, className }: { title: string; close(): void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} className="yard-page-dialog" aria-label={title} onCancel={close}>
+  return <dialog ref={ref} className={['yard-page-dialog', className].filter(Boolean).join(' ')} aria-label={title}
+    onCancel={event => { event.preventDefault(); close(); }}>
     <header><h2>{title}</h2><button type="button" onClick={close} aria-label="Close">×</button></header>{children}
   </dialog>;
 }

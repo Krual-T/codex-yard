@@ -1,5 +1,5 @@
 import { decodeHTML } from 'entities';
-import { Lexer, Marked, walkTokens, type Token, type Tokens } from 'marked';
+import { Lexer, Marked, walkTokens, type Token, type TokenizerExtension, type Tokens, type TokensList } from 'marked';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import { outputFromLink, type OutputFile } from './output-types.ts';
 import { citationFile, legacyCitationExtension, messageDirectiveExtensions, type MessageDirective } from './message-directives.ts';
@@ -8,7 +8,7 @@ import { extractGeneratedImages } from './image-edit-model.ts';
 
 // Keep the message parser separate from output discovery and Marked's globals.
 // Math runs before escape/text tokens and never changes fenced or inline code.
-const messageParser = new Marked({ extensions: [
+const messageExtensions: TokenizerExtension[] = [
   ...messageDirectiveExtensions, legacyCitationExtension,
   { name: 'visualization', level: 'block', start: text => text.indexOf('visualize'), tokenizer(text) {
     const match = /^visualize([^\n]*?)(?:[ \t]*\n|$)/.exec(text);
@@ -35,9 +35,28 @@ const messageParser = new Marked({ extensions: [
     const match = html ?? caret;
     if (match) return { type: 'sup', raw: match[0], tokens: this.lexer.inlineTokens(match[1]!) };
   } },
-] });
+];
+const messageParser = new Marked({ extensions: messageExtensions });
+const fileParser = new Marked({ extensions: messageExtensions.map(extension => {
+  const { start } = extension;
+  if (!start || extension.level !== 'block') return extension;
+  // Marked passes the entire unread tail to each extension's lookahead.
+  // A file block cannot interrupt the current paragraph past a blank line.
+  return { ...extension, start(source) {
+    const lookahead = source.slice(0, 4096), boundary = lookahead.search(/\n[ \t]*\n/);
+    return start.call(this, boundary < 0 ? lookahead : lookahead.slice(0, boundary));
+  } };
+}) });
 
 export function lexMessage(text: string) { return messageParser.lexer(text); }
+export function lexMarkdownFile(text: string, references?: TokensList['links']) {
+  const parser = text.length > 65_536 ? fileParser : messageParser;
+  if (!references) return parser.lexer(text);
+  const lexer = new Lexer(parser.defaults);
+  lexer.tokens.links = { ...references };
+  return lexer.lex(text);
+}
+export function lexUserMessage(text: string) { return Lexer.lex(text, { gfm: true, breaks: true }); }
 
 export function nativeCitationOutputs(tokens: Token[], cwd: string) {
   const files = new Map<string, OutputFile>();

@@ -59,6 +59,18 @@
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
+.yard-source-image-preview[data-variant="diagram"] {
+  --diagram-preview-surface: #fff;
+  --diagram-preview-controls: #fff;
+}
+html[data-theme="dark"] .yard-source-image-preview[data-variant="diagram"] {
+  --diagram-preview-surface: #2d2d2d;
+  --diagram-preview-controls: #282828;
+}
+.yard-source-image-preview[data-variant="diagram"] .yard-source-image-preview-viewport {
+  background: var(--diagram-preview-surface);
+  border-radius: 16px;
+}
 .yard-source-image-preview[data-gallery="true"] .yard-source-image-preview-viewport { inset-inline: 64px; }
 @media (min-width: 640px) {
   .yard-source-image-preview-viewport { inset-inline: 32px; }
@@ -94,6 +106,9 @@
   color: var(--color-text-primary);
   background: var(--color-surface-tertiary, var(--color-surface));
   box-shadow: 0 2px 6px rgb(0 0 0 / 14%);
+}
+.yard-source-image-preview[data-variant="diagram"] :is(.yard-source-image-preview-toolbar button, .yard-source-image-preview-zoom) {
+  background: var(--diagram-preview-controls);
 }
 .yard-source-image-preview button {
   display: grid;

@@ -8,13 +8,14 @@ import { MessageBody } from './message-body.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { MessageActions } from './message-actions.tsx';
 import { MessageCopy } from './message-copy.tsx';
+import { appendDictatedText, DictationButton } from './dictation.tsx';
 import './async-questions.css';
 
 type Draft = { value: string; option?: number };
 type Session = { active: boolean; questions: AsyncQuestion[]; selected?: AsyncQuestion; answers: ReadonlyMap<string, string>;
   drafts: ReadonlyMap<string, Draft>; pending: boolean; error?: string;
   hasQuestion(id: string): boolean; select(id: string): void; open(ids: string[]): void; close(): void;
-  write(id: string, value: string, option?: number): void; advance(answer?: string): void };
+  write(id: string, value: string, option?: number): void; append(id: string, text: string): void; advance(answer?: string): void };
 const Context = createContext<Session | null>(null);
 const noStream = () => () => {};
 const empty: readonly TurnSummary[] = [];
@@ -88,6 +89,13 @@ export function AsyncQuestionsProvider({ stream, history, children }: {
       // an intervening turn/completed must not cancel the user's response.
       if (selection?.id !== id) select(id);
       setDrafts(previous => new Map(previous).set(id, { value, option }));
+    }, append: (id, text) => {
+      if (selection?.id !== id) select(id);
+      setDrafts(previous => {
+        const draft = previous.get(id);
+        const value = draft ? draft.option === undefined ? draft.value : '' : answers.get(id) ?? '';
+        return new Map(previous).set(id, { value: appendDictatedText(value, text) });
+      });
     }, advance: answer => void advance(answer) }}>
     {children}
   </Context>;
@@ -177,7 +185,12 @@ export function AsyncQuestionPanel({ hidden }: { hidden?: boolean }) {
           event.preventDefault(); event.stopPropagation(); if (draft.value.trim()) session.advance(draft.value);
         }
       }} />
-    <button type="button" disabled aria-label="Dictate" className="flex h-token-button-composer aspect-square shrink-0 items-center justify-center text-tertiary"><WorkspaceIcon name="microphone" /></button>
+    <DictationButton scope={question.id} disabled={session.pending}
+      className="flex h-token-button-composer aspect-square shrink-0 items-center justify-center text-tertiary"
+      onStart={() => {
+        clearTimeout(advancing.current); advancing.current = undefined; setChoice(undefined);
+        if (draft.option !== undefined) session.write(question.id, '');
+      }} onText={text => session.append(question.id, text)} />
   </div>;
   return <section className="flex flex-col overflow-hidden text-default focus:outline-none rounded-3xl border border-default bg-surface-elevated-secondary mb-2 @container/request-card" aria-label="Question"
     ref={panel} tabIndex={0}
