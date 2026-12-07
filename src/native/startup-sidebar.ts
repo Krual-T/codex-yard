@@ -32,31 +32,34 @@ export function compareStartupThreads(a: StartupThread, b: StartupThread) {
 }
 
 /** Preserve the existing order and preview; important rows do not consume or
- * reset the user's history expansion. IDs are scoped to one execution host. */
-export function visibleSidebarThreads(threads: readonly StartupThread[], limit: number,
-  selectedId?: string, pendingIds?: ReadonlySet<string>) {
+ * reset the user's history expansion. Merged lists supply a host-scoped key. */
+export function visibleSidebarThreads<T extends StartupThread>(threads: readonly T[], limit: number,
+  selectedId?: string, pendingIds?: ReadonlySet<string>, identity: (thread: T) => string = thread => thread.id) {
   const seen = new Set<string>();
   let hidden = 0;
   const rows = threads.filter(thread => {
-    if (seen.has(thread.id)) return false;
+    const id = identity(thread);
+    if (seen.has(id)) return false;
     const inPreview = seen.size < limit;
-    seen.add(thread.id);
+    seen.add(id);
     if (inPreview || thread.active || thread.unread || thread.attention || thread.error ||
-        thread.id === selectedId || pendingIds?.has(thread.id)) return true;
+        id === selectedId || pendingIds?.has(id)) return true;
     hidden++;
     return false;
   });
   return { rows, hidden };
 }
 
-export function sidebarActivity(threads: readonly StartupThread[], pendingIds?: ReadonlySet<string>) {
+export function sidebarActivity<T extends StartupThread>(threads: readonly T[], pendingIds?: ReadonlySet<string>,
+  identity: (thread: T) => string = thread => thread.id) {
   let working = 0, attention = 0, unread = 0;
   const seen = new Set<string>();
   for (const thread of threads) {
-    if (seen.has(thread.id)) continue;
-    seen.add(thread.id);
+    const id = identity(thread);
+    if (seen.has(id)) continue;
+    seen.add(id);
     if (thread.active) working++;
-    if (thread.attention || thread.error || pendingIds?.has(thread.id)) attention++;
+    if (thread.attention || thread.error || pendingIds?.has(id)) attention++;
     if (!thread.active && thread.unread) unread++;
   }
   return [working ? `${working} working` : '', attention ? `${attention} need attention` : '', unread ? `${unread} unread` : '']

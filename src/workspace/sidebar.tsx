@@ -1,4 +1,4 @@
-import { AtSign, CalendarClock, ChevronDown } from 'lucide-react';
+import { AtSign, CalendarClock, ChevronDown, Monitor } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { workspaceThreadRoute } from '../native/history-startup.ts';
 import { compareStartupThreads, sidebarActivity, visibleSidebarThreads, type StartupHost, type StartupProject, type StartupSidebar, type StartupThread } from '../native/startup-sidebar.ts';
@@ -25,6 +25,10 @@ const recentPageRows = 20;
 export type RemoteSidebar = { data?: StartupSidebar; pending?: boolean; error?: string };
 export type ArchiveTarget = { id: string; hostId: string; title: string };
 type ThreadTarget = ArchiveTarget & Omit<StartupThread, 'id' | 'title'> & { pinned: boolean; key: string; placement: string };
+type HostedThread = StartupThread & { hostId: string };
+type HostedProject = StartupProject & { hostId: string };
+const sidebarIdentity = ({ hostId, id }: { hostId: string; id: string }) => workspaceThreadRoute(hostId, id);
+const chatOrderIdentity = ({ hostId, id }: { hostId: string; id: string }) => chatItemKey(id, hostId);
 
 function SidebarActivity({ text }: { text: string }) {
   return text ? <span className="yard-source-sidebar-activity" title={'Loaded chats: ' + text} aria-hidden="true">{text}</span> : null;
@@ -84,13 +88,21 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
       key === source.hostId + ':' + thread.id && !source.data.threads.some(row => row.id === thread.id) &&
       customSections.some(section => section.threads?.some(member => member.id === thread.id && member.hostId === source.hostId))).map(([, thread]) => thread)]
       .map(thread => decorateThread(thread, source.hostId)) } }));
-  const closed = new Set<string>();
-  for (const source of sources) {
-    if (!preferences.projectsExpanded) closed.add('projects:' + source.hostId);
-    if (preferences.collapsed.threads === true) closed.add('recents:' + source.hostId);
-    for (const project of source.data.projects) if (atoms[projectExpandedKey(project.id)] === false) closed.add(workspaceThreadRoute(source.hostId, project.id));
-    for (const section of customSections) if (section.collapsed) closed.add('custom:' + source.hostId + ':' + section.id);
-  }
+  const byProject = preferences.organize === 'project', byConnection = preferences.organize === 'connection';
+  const allProjects = sources.flatMap(source => source.data.projects.map(project => ({ ...project, hostId: source.hostId })))
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  const allThreads = sortSidebarThreads(sources.flatMap(source => source.data.threads.map(thread => ({ ...thread, hostId: source.hostId }))),
+    preferences.sort, preferences.chatOrder);
+  const threadsByKey = new Map(allThreads.map(thread => [sidebarIdentity(thread), thread]));
+  const pinned = sources.flatMap(source => source.data.pinnedIds.flatMap(id => threadsByKey.get(workspaceThreadRoute(source.hostId, id)) ?? []));
+  const pinnedKeys = new Set(pinned.map(sidebarIdentity));
+  const sectionByThread = new Map(customSections.flatMap(section => (section.threads ?? []).map(thread => [sidebarIdentity(thread), section.id] as const)));
+  const sectionByProject = new Map(customSections.flatMap(section => section.projectIds.map(id => [id, section.id] as const)));
+  const unpinned = allThreads.filter(thread => !pinnedKeys.has(sidebarIdentity(thread)));
+  const unfiled = unpinned.filter(thread => !sectionByThread.has(sidebarIdentity(thread)));
+  const recents = unfiled.filter(thread => !thread.projectId ||
+    !sectionByProject.has(thread.projectId) && (!byProject || preferences.keepProjectsInRecents));
+  const pendingIds = new Set(turnRequests.map(request => workspaceThreadRoute(request.hostId, request.threadId)));
   const showError = (error: unknown) => setActionError(error instanceof Error ? error.message : String(error));
   function changePreference(key: string, value: unknown) {
     setAtoms(previous => ({ ...previous, [key]: value }));
@@ -253,11 +265,11 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     } catch (error) { setSectionDialog(previous => previous && { ...previous, error: error instanceof Error ? error.message : String(error) }); }
     finally { setPending(undefined); }
   }
-  async function showMore(hostId: string, limit: number, available: number, cursor?: string | null) {
-    const grow = () => setRecentLimits(previous => (previous.get(hostId) ?? recentPageRows) === limit
-      ? new Map(previous).set(hostId, limit + recentPageRows) : previous);
-    if (available > limit) { grow(); return; }
-    if (cursor == null || loadingPages.current.has(hostId)) return;
+  async function showMore(scope: string, limit: number, hostId?: string, cursor?: string | null) {
+    const grow = () => setRecentLimits(previous => (previous.get(scope) ?? recentPageRows) === limit
+      ? new Map(previous).set(scope, limit + recentPageRows) : previous);
+    if (hostId == null || cursor == null) { grow(); return; }
+    if (loadingPages.current.has(hostId)) return;
     loadingPages.current.add(hostId);
     try {
       await loadOlder(hostId, cursor);
@@ -280,16 +292,7 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     }
   }
   function toggleGroup(key: string) {
-    if (key.startsWith('custom:')) {
-      const section = customSections.find(section => sources.some(source => key === 'custom:' + source.hostId + ':' + section.id));
-      if (section) void projectSections.collapse(section.id, !section.collapsed).then(setCustomSections, showError);
-    } else if (key.startsWith('projects:')) changePreference('sidebar-project-list-expanded-v1', !preferences.projectsExpanded);
-    else if (key.startsWith('recents:')) changePreference('sidebar-collapsed-sections-v1', { ...preferences.collapsed, threads: preferences.collapsed.threads !== true });
-    else {
-      const project = sources.flatMap(source => source.data.projects.map(project => ({ ...project, hostId: source.hostId })))
-        .find(project => workspaceThreadRoute(project.hostId, project.id) === key);
-      if (project) changePreference(projectExpandedKey(project.id), closed.has(key));
-    }
+    changePreference('sidebar-collapsed-sections-v1', { ...preferences.collapsed, [key]: preferences.collapsed[key] !== true });
   }
   type RowSection = 'pinned' | 'project' | 'recent' | `custom:${string}`;
   function row(thread: StartupThread, hostId: string, section: RowSection, selectedSection: string) {
@@ -316,6 +319,14 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     if (!source) return;
     const sectionId = target.placement.startsWith('custom:') ? target.placement.slice(7) : undefined;
     const project = target.placement === 'project' && source.data.projects.find(project => project.id === target.projectId);
+    if (!sectionId && target.placement !== 'pinned' && !project) {
+      const visible = (byConnection ? recents.filter(thread => thread.hostId === target.hostId) : recents).map(chatOrderIdentity);
+      const item = chatOrderIdentity(target), index = visible.indexOf(item);
+      if (index < 0 || index + direction < 0 || index + direction >= visible.length) return;
+      changePreference(chatOrderKey, reorderSidebarItems(preferences.chatOrder, visible, item, visible[index + (direction === -1 ? -1 : 2)]));
+      changePreference('thread-sort-key', 'manual');
+      return;
+    }
     const ids = sectionId ? (customSections.find(section => section.id === sectionId)?.threads ?? []).filter(thread => thread.hostId === target.hostId).map(thread => thread.id)
       : target.placement === 'pinned' ? source.data.pinnedIds : sortSidebarThreads(project ? source.data.threads.filter(thread => thread.projectId === project.id)
         : source.data.threads, preferences.sort, project ? project.threadOrder : preferences.chatOrder).map(thread => thread.id);
@@ -326,10 +337,6 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     else if (target.placement === 'pinned') await reorderSidebarPins(target.hostId, reorderSidebarItems(ids, ids, target.id, before));
     else if (project) {
       await reorderSidebarProjectChats(project.id, reorderSidebarItems(project.threadOrder ?? [], ids, target.id, before));
-      changePreference('thread-sort-key', 'manual');
-    } else {
-      const visible = ids.map(chatItemKey);
-      changePreference(chatOrderKey, reorderSidebarItems(preferences.chatOrder, visible, chatItemKey(target.id), before ? chatItemKey(before) : undefined));
       changePreference('thread-sort-key', 'manual');
     }
     await refresh(target.hostId);
@@ -346,7 +353,7 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
   }
   async function reorderProject(id: string, direction: -1 | 1) {
     if (pending) return;
-    const ids = sources.flatMap(source => source.data.projects.map(project => project.id)), index = ids.indexOf(id);
+    const ids = allProjects.map(project => project.id), index = ids.indexOf(id);
     if (index < 0 || index + direction < 0 || index + direction >= ids.length) return;
     const before = direction === -1 ? ids[index - 1] : ids[index + 2];
     setPending('project:' + id);
@@ -361,7 +368,18 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     event.preventDefault(); event.stopPropagation();
     let value: { type?: string; id?: string; hostId?: string; projectId?: string; section?: string };
     try { value = JSON.parse(event.dataTransfer.getData('application/x-yard-sidebar')); } catch { return; }
-    if (value.type !== 'thread' || !value.id || value.id === target.id || value.hostId !== target.hostId || pending) return;
+    if (value.type !== 'thread' || !value.id || !value.hostId || pending ||
+        value.id === target.id && value.hostId === target.hostId ||
+        value.hostId !== target.hostId && (section !== 'recent' || byConnection)) return;
+    if (section === 'recent') {
+      const visible = (byConnection ? recents.filter(thread => thread.hostId === target.hostId) : recents).map(chatOrderIdentity);
+      const item = chatItemKey(value.id, value.hostId);
+      if (visible.includes(item)) {
+        changePreference(chatOrderKey, reorderSidebarItems(preferences.chatOrder, visible, item, chatOrderIdentity(target)));
+        changePreference('thread-sort-key', 'manual');
+      }
+      return;
+    }
     setPending(target.key); setActionError(undefined);
     try {
       const snapshot = sources.find(source => source.hostId === target.hostId)?.data;
@@ -376,10 +394,6 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
         const project = snapshot.projects.find(project => project.id === target.projectId)!;
         const visible = sortSidebarThreads(snapshot.threads.filter(thread => thread.projectId === target.projectId), preferences.sort, project.threadOrder).map(thread => thread.id);
         await reorderSidebarProjectChats(target.projectId, reorderSidebarItems(project.threadOrder ?? [], visible, value.id, target.id));
-        changePreference('thread-sort-key', 'manual');
-      } else {
-        const visible = sortSidebarThreads(sources.flatMap(source => source.data.threads), preferences.sort, preferences.chatOrder).map(thread => chatItemKey(thread.id));
-        changePreference(chatOrderKey, reorderSidebarItems(preferences.chatOrder, visible, chatItemKey(value.id), chatItemKey(target.id)));
         changePreference('thread-sort-key', 'manual');
       }
       await refresh(target.hostId);
@@ -416,80 +430,75 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
       if (item.type === 'thread' && item.hostId === hostId) {
         await moveSidebarThreadProject(item.id, hostId, projectId); await refresh(hostId);
       } else if (item.type === 'project' && item.id !== projectId) {
-        const ids = sources.flatMap(source => source.data.projects.map(project => project.id));
+        const ids = allProjects.map(project => project.id);
         await reorderSidebarProjects(reorderSidebarItems(ids, ids, item.id, projectId));
         await Promise.all(sources.map(source => refresh(source.hostId)));
       }
     } catch (error) { showError(error); }
     finally { setPending(undefined); }
   }
-  function sections(data: StartupSidebar, hostId: string) {
-    const matching = sortSidebarThreads(data.threads, preferences.sort, preferences.chatOrder);
-    const pendingIds = new Set(turnRequests.filter(request => request.hostId === hostId).map(request => request.threadId));
-    const pinnedIds = new Set(data.pinnedIds);
-    const pinned = data.pinnedIds.flatMap(id => matching.find(thread => thread.id === id) ?? []);
-    const explicitSections = new Map(customSections.flatMap(section => (section.threads ?? []).filter(thread => thread.hostId === hostId).map(thread => [thread.id, section.id])));
-    const unpinned = matching.filter(thread => !pinnedIds.has(thread.id) && !explicitSections.has(thread.id));
-    const selected = matching.find(thread => workspaceThreadRoute(hostId, thread.id) === active);
-    const projectKey = (id: string) => workspaceThreadRoute(hostId, id);
-    const projectThreads = new Map<string, StartupThread[]>();
-    for (const thread of unpinned) {
-      if (!thread.projectId) continue;
-      const items = projectThreads.get(thread.projectId);
-      if (items) items.push(thread);
-      else projectThreads.set(thread.projectId, [thread]);
+  const activity = (threads: readonly HostedThread[]) => sidebarActivity(threads, pendingIds, sidebarIdentity);
+  function preview(threads: readonly HostedThread[], limit: number) {
+    return visibleSidebarThreads(threads, limit, active, pendingIds, sidebarIdentity);
+  }
+  function connectionControl(remote: StartupHost & RemoteSidebar, compact = false) {
+    if (remote.data && !remote.error) return null;
+    const verb = remote.pending ? 'Connecting' : remote.error ? 'Retry' : 'Connect';
+    return <>
+      <button type="button" className="yard-source-action yard-sidebar-connect sidebar-item hover:bg-primary-ghost-hover"
+        disabled={remote.pending} onClick={() => connect(remote.hostId)}>
+        {compact && <Monitor size={16} aria-hidden="true" />}
+        <span>{compact ? verb + (remote.error ? ' ' : ' to ') + remote.displayName
+          : remote.pending ? 'Connecting…' : remote.error ? 'Try again' : 'Connect'}</span>
+      </button>
+      {remote.error && <p className="yard-source-sidebar-error" role="alert">{remote.error}</p>}
+    </>;
+  }
+  function navigationSections() {
+    if (!sources.length && !remotes.length) return null;
+    const projectThreads = new Map<string, HostedThread[]>();
+    for (const thread of unfiled) if (thread.projectId) {
+      const key = workspaceThreadRoute(thread.hostId, thread.projectId);
+      const rows = projectThreads.get(key);
+      if (rows) rows.push(thread);
+      else projectThreads.set(key, [thread]);
     }
-    for (const project of data.projects) {
-      const positions = new Map(project.threadOrder?.map((id, index) => [id, index]));
-      if (positions.size && (preferences.sort === 'manual' || atoms['thread-sort-key'] == null && atoms['unified-sidebar-sort-mode-v1'] == null)) projectThreads.get(project.id)?.sort((a, b) =>
-        (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity) || compareStartupThreads(a, b));
-    }
-    const projectViews = new Map(data.projects.map(project => [project.id, visibleSidebarThreads(projectThreads.get(project.id) ?? [],
-      projectLimits.get(projectKey(project.id)) ?? projectPreviewRows, selected?.id, pendingIds)]));
-    const projects = [...data.projects].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
-    const custom = customSections.flatMap(section => {
-      const members = section.projectIds.flatMap(id => projects.find(project => project.id === id) ?? []);
-      const directThreads = (section.threads ?? []).filter(thread => thread.hostId === hostId).flatMap(thread => matching.find(row => row.id === thread.id) ?? []);
-      const groupedThreads = preferences.organize === 'project' ? directThreads : matching.filter(thread =>
-        directThreads.some(member => member.id === thread.id) || members.some(project => project.id === thread.projectId));
-      const allEmpty = !section.projectIds.length && !(section.threads?.length);
-      return members.length || groupedThreads.length || section.threads?.some(thread => thread.hostId === hostId) || (allEmpty && hostId === 'local')
-        ? [{ ...section, members, groupedThreads }] : [];
-    });
-    const placed = new Map(custom.flatMap(section => section.members.map(project => [project.id, section.id])));
-    const recents = unpinned.filter(thread => (!thread.projectId || !placed.has(thread.projectId)) &&
-      (preferences.organize !== 'project' || preferences.keepProjectsInRecents || !thread.projectId));
-    const recentLimit = recentLimits.get(hostId) ?? recentPageRows;
-    const pageError = pageErrors.get(hostId);
-    const recentsGroup = 'recents:' + hostId;
-    const projectsGroup = 'projects:' + hostId;
-    const showingRecents = !closed.has(recentsGroup);
-    const showingProjects = !closed.has(projectsGroup);
-    const recentView = visibleSidebarThreads(recents, recentLimit, selected?.id, pendingIds);
-    const sectionGroup = (id: string) => 'custom:' + hostId + ':' + id;
-    const directGroup = selected && explicitSections.get(selected.id);
-    const selectedGroup = selected?.projectId ? placed.get(selected.projectId) : undefined;
-    const selectedSection = selected && pinnedIds.has(selected.id) ? 'pinned'
-      : directGroup ? `custom:${directGroup}` : preferences.organize === 'connection' && selectedGroup ? `custom:${selectedGroup}`
-      : preferences.organize === 'project' && (selectedGroup ? !closed.has(sectionGroup(selectedGroup)) : showingProjects) && selected?.projectId &&
-        !closed.has(projectKey(selected.projectId)) && projectViews.get(selected.projectId)?.rows.some(row => row.id === selected.id) &&
-        data.projects.some(project => project.id === selected.projectId) ? 'project' : 'recent';
-    function projectNode(project: StartupProject) {
-      const key = projectKey(project.id);
-      const view = projectViews.get(project.id)!;
-      const activity = sidebarActivity(matching.filter(thread => thread.projectId === project.id), pendingIds);
-      return <div key={project.id} className="yard-sidebar-project-container" draggable={!pending}
+    const projectRows = (project: HostedProject) => projectThreads.get(sidebarIdentity(project)) ?? [];
+    const projectView = (project: HostedProject) => {
+      const rows = projectRows(project);
+      const order = (preferences.sort === 'manual' || atoms['thread-sort-key'] == null && atoms['unified-sidebar-sort-mode-v1'] == null)
+        ? project.threadOrder : undefined;
+      const sorted = order?.length ? sortSidebarThreads(rows, 'manual', order) : rows;
+      return preview(sorted, projectLimits.get(sidebarIdentity(project)) ?? projectPreviewRows);
+    };
+    const selected = active ? threadsByKey.get(active) : undefined;
+    const selectedProject = byProject && selected?.projectId ? allProjects.find(project =>
+      project.id === selected.projectId && project.hostId === selected.hostId) : undefined;
+    const selectedProjectSection = selectedProject ? sectionByProject.get(selectedProject.id) : undefined;
+    const selectedSection = !selected ? 'recent' : pinnedKeys.has(sidebarIdentity(selected)) ? 'pinned'
+      : sectionByThread.has(sidebarIdentity(selected)) ? 'custom:' + sectionByThread.get(sidebarIdentity(selected))
+      : !byProject && selected.projectId && sectionByProject.has(selected.projectId) ? 'custom:' + sectionByProject.get(selected.projectId)
+      : selectedProject && atoms[projectExpandedKey(selectedProject.id)] !== false &&
+        (selectedProjectSection ? !customSections.find(section => section.id === selectedProjectSection)?.collapsed : preferences.projectsExpanded)
+        ? 'project' : 'recent';
+    const rows = (threads: readonly HostedThread[], section: RowSection) =>
+      threads.map(thread => row(thread, thread.hostId, section, selectedSection));
+    function projectNode(project: HostedProject) {
+      const key = sidebarIdentity(project), hostId = project.hostId;
+      const open = atoms[projectExpandedKey(project.id)] !== false;
+      const view = projectView(project);
+      return <div key={key} className="yard-sidebar-project-container" draggable={!pending}
         onDragStart={event => { if (event.target === event.currentTarget) event.dataTransfer.setData('application/x-yard-sidebar', JSON.stringify({ type: 'project', id: project.id, hostId })); }}
         onDragOver={event => { if (event.dataTransfer.types.includes('application/x-yard-sidebar')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }}
         onDrop={event => void dropOnProject(event, project.id, hostId)}>
-        <SidebarProjectRow project={project} hostId={hostId} expanded={!closed.has(key)}
-          activity={closed.has(key) ? activity : undefined}
-          selected={hostId === 'local' && selectedProjectId === project.id} toggle={() => toggleGroup(key)}
+        <SidebarProjectRow project={project} hostId={hostId} expanded={open}
+          activity={!open ? activity(projectRows(project)) : undefined}
+          selected={hostId === 'local' && selectedProjectId === project.id} toggle={() => changePreference(projectExpandedKey(project.id), !open)}
           start={hostId === 'local' ? () => newChat(project.id) : undefined} update={action => updateProject(hostId, project.id, action)}
           sections={customSections} setSections={setCustomSections} onArchived={(ids, failed) => projectArchived(hostId, ids, failed)}
           reorder={direction => void reorderProject(project.id, direction)} />
-        {!closed.has(key) && <>
-          {view.rows.map(thread => row(thread, hostId, 'project', selectedSection))}
+        {open && <>
+          {rows(view.rows, 'project')}
           {view.hidden > 0 && <button type="button" className="yard-source-project-more"
             onClick={() => setProjectLimits(previous => new Map(previous).set(key, (previous.get(key) ?? projectPreviewRows) + 10))}>
             Show more ({view.hidden})
@@ -497,130 +506,130 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
         </>}
       </div>;
     }
+    function recentRows(threads: HostedThread[], group: string, displayedSources: typeof sources) {
+      const limit = recentLimits.get(group) ?? recentPageRows;
+      const view = preview(threads, limit);
+      const pageSources = displayedSources.filter(source => source.data.nextCursor != null);
+      return <>
+        {rows(view.rows, 'recent')}
+        {!threads.length && !pageSources.length && <p className="yard-source-sidebar-empty">No chats</p>}
+        {(view.hidden > 0 ? [undefined] : pageSources).map((source, index) => {
+            const error = source ? pageErrors.get(source.hostId) : undefined;
+            const suffix = source && pageSources.length > 1 ? ' from ' + source.displayName : '';
+            return <div key={index === 0 ? 'more' : source!.hostId}>
+              <button type="button" data-source-recent-more="" data-retry={error ? 'true' : undefined}
+                className={error || !threads.length ? 'yard-source-project-more' : 'yard-source-recent-more'}
+                onClick={() => void showMore(group, limit, source?.hostId, source?.data.nextCursor)}>
+                {error ? 'Retry loading more chats' + suffix : 'Load more chats' + suffix}
+              </button>
+              {error && <p role="status" className="yard-source-sidebar-error">{error}</p>}
+            </div>;
+          })}
+      </>;
+    }
+    const recentsOpen = preferences.collapsed.threads !== true;
+    const projectsOpen = preferences.projectsExpanded;
+    const connectionsOpen = preferences.collapsed.connections !== true;
+    const projects = allProjects.filter(project => !sectionByProject.has(project.id));
+    const projectActivity = projectsOpen ? '' : activity(projects.flatMap(projectRows));
+    const recentsActivity = recentsOpen ? '' : activity(recents);
+    const connectionsActivity = connectionsOpen ? '' : activity(recents);
     return <>
-      {pinned.length ? <section><h2>Pinned</h2>{pinned.map(thread => row(thread, hostId, 'pinned', selectedSection))}</section> : null}
-      {custom.map(section => {
-        const id = sectionGroup(section.id), open = !closed.has(id);
-        const activity = sidebarActivity(matching.filter(thread => section.groupedThreads.some(member => member.id === thread.id) || section.members.some(project => project.id === thread.projectId)), pendingIds);
+      {pinned.length > 0 && <section data-app-action-sidebar-section-heading="Pinned"><h2>Pinned</h2>{rows(pinned, 'pinned')}</section>}
+      {customSections.map(section => {
+        const id = 'custom:' + section.id, open = !section.collapsed;
+        const projects = allProjects.filter(project => sectionByProject.get(project.id) === section.id);
+        const members = unpinned.filter(thread => {
+          const owner = sectionByThread.get(sidebarIdentity(thread));
+          return owner != null ? owner === section.id : !byProject && thread.projectId != null && sectionByProject.get(thread.projectId) === section.id;
+        });
+        const byKey = new Map(members.map(thread => [sidebarIdentity(thread), thread]));
+        const ordered = section.items?.flatMap(item => item.type === 'thread' ? byKey.get(sidebarIdentity(item)) ?? []
+          : byProject ? [] : members.filter(thread => thread.projectId === item.id && !sectionByThread.has(sidebarIdentity(thread)))) ?? [];
         const limit = projectLimits.get(id) ?? projectPreviewRows;
-        const view = visibleSidebarThreads(section.groupedThreads, limit, selected?.id, pendingIds);
+        const view = preview([...ordered, ...members], limit);
+        const visibleThreads = new Map(view.rows.map(thread => [sidebarIdentity(thread), thread]));
+        const visibleProjects = new Map(projects.map(project => [project.id, project]));
+        const content = byProject ? section.items?.map(item => {
+          if (item.type === 'project') {
+            const project = visibleProjects.get(item.id);
+            if (!project) return null;
+            visibleProjects.delete(item.id);
+            return projectNode(project);
+          }
+          const key = sidebarIdentity(item), thread = visibleThreads.get(key);
+          if (!thread) return null;
+          visibleThreads.delete(key);
+          return row(thread, thread.hostId, `custom:${section.id}`, selectedSection);
+        }) : null;
         return <section key={id} data-app-action-sidebar-section-heading={section.name} draggable={!pending}
           onDragStart={event => { if (event.target === event.currentTarget) event.dataTransfer.setData('application/x-yard-sidebar', JSON.stringify({ type: 'section', id: section.id })); }}
           onDragOver={event => { if (event.dataTransfer.types.includes('application/x-yard-sidebar')) event.preventDefault(); }}
           onDrop={event => void dropOnSection(event, section.id)}>
-          <SidebarSectionHeading section={section} open={open} activity={activity} toggle={() => toggleGroup(id)}
+          <SidebarSectionHeading section={section} open={open}
+            activity={activity(byProject ? [...members, ...projects.flatMap(projectRows)] : members)}
+            toggle={() => void projectSections.collapse(section.id, open).then(setCustomSections, showError)}
             edit={() => setSectionDialog({ mode: 'rename', section })} remove={() => setSectionDialog({ mode: 'remove', section })}
             markRead={() => void markSectionRead(section)} archive={() => setSectionDialog({ mode: 'archive', section })}
             reorder={direction => void reorderSection(section.id, direction)} />
           <div id={id} hidden={!open}>{open && <>
-            {preferences.organize === 'project' && section.items ? section.items.map(item => {
-              if (item.type === 'project') {
-                const project = section.members.find(project => project.id === item.id);
-                return project ? projectNode(project) : null;
-              }
-              const thread = item.hostId === hostId ? view.rows.find(thread => thread.id === item.id) : undefined;
-              return thread ? row(thread, hostId, `custom:${section.id}`, selectedSection) : null;
-            }) : view.rows.map(thread => row(thread, hostId, `custom:${section.id}`, selectedSection))}
-            {view.hidden > 0 && <button type="button" className="yard-source-project-more" onClick={() => setProjectLimits(previous => new Map(previous).set(id, limit + 10))}>Show more ({view.hidden})</button>}
-            {preferences.organize === 'project' && !section.items && section.members.map(projectNode)}
-            {!section.members.length && !section.groupedThreads.length && <p className="yard-source-sidebar-empty">Drop chats or projects here</p>}
+            {content}
+            {rows([...visibleThreads.values()], `custom:${section.id}`)}
+            {byProject && [...visibleProjects.values()].map(projectNode)}
+            {view.hidden > 0 && <button type="button" className="yard-source-project-more"
+              onClick={() => setProjectLimits(previous => new Map(previous).set(id, limit + 10))}>Show more ({view.hidden})</button>}
+            {!projects.length && !members.length && !section.projectIds.length && !section.threads?.length &&
+              <p className="yard-source-sidebar-empty">Drop chats or projects here</p>}
           </>}</div>
         </section>;
       })}
-      {preferences.organize === 'project' &&
-      <section data-app-action-sidebar-section-heading="Projects"><h2>
-        {projects.length > placed.size ? <button type="button" className="yard-source-projects-toggle" aria-label="Projects" aria-expanded={showingProjects} aria-controls={projectsGroup}
-          aria-description={!showingProjects ? 'Loaded chats: ' + sidebarActivity(matching.filter(thread => thread.projectId && !placed.has(thread.projectId)), pendingIds) : undefined}
-          onClick={() => toggleGroup(projectsGroup)}>Projects<ChevronDown aria-hidden="true" size={13} />
-          {!showingProjects && <SidebarActivity text={sidebarActivity(matching.filter(thread => thread.projectId && !placed.has(thread.projectId)), pendingIds)} />}</button> : 'Projects'}</h2>
-        {projects.length === placed.size ? <p className="yard-source-sidebar-empty">No projects</p>
-          : <div hidden={!showingProjects} id={projectsGroup}>{showingProjects && projects.filter(project => !placed.has(project.id)).map(projectNode)}</div>}
+      {byProject && sources.length > 0 && <section data-app-action-sidebar-section-heading="Projects"><h2>
+        {projects.length ? <button type="button" className="yard-source-projects-toggle" aria-label="Projects"
+          aria-expanded={projectsOpen} aria-controls="yard-sidebar-projects"
+          aria-description={projectActivity ? 'Loaded chats: ' + projectActivity : undefined}
+          onClick={() => changePreference('sidebar-project-list-expanded-v1', !projectsOpen)}>
+          Projects<ChevronDown aria-hidden="true" size={13} /><SidebarActivity text={projectActivity} />
+        </button> : 'Projects'}</h2>
+        {projects.length ? <div id="yard-sidebar-projects" hidden={!projectsOpen}>{projectsOpen && projects.map(projectNode)}</div>
+          : <p className="yard-source-sidebar-empty">No projects</p>}
       </section>}
-      <section data-app-action-sidebar-section-heading="Recents">
-        <h2><button type="button" className="yard-source-projects-toggle" aria-label="Recents" aria-expanded={showingRecents} aria-controls={recentsGroup}
-          aria-description={!showingRecents ? 'Loaded chats: ' + sidebarActivity(recents, pendingIds) : undefined} onClick={() => toggleGroup(recentsGroup)}>
-          Recents
-          {!showingRecents && <SidebarActivity text={sidebarActivity(recents, pendingIds)} />}
-        </button></h2>
-        <div id={recentsGroup} hidden={!showingRecents}>
-        {showingRecents && <>
-        {recentView.rows.map(thread => row(thread, hostId, 'recent', selectedSection))}
-        {!recents.length && data.nextCursor == null && <p className="yard-source-sidebar-empty">No chats</p>}
-        {(recentView.hidden > 0 || data.nextCursor != null) && <button type="button" data-source-recent-more=""
-          data-retry={pageError ? 'true' : undefined}
-          className={pageError || !recents.length ? 'yard-source-project-more' : 'yard-source-recent-more'}
-          onClick={() => void showMore(hostId, recentLimit, recents.length, data.nextCursor)}>
-          {pageError ? 'Retry loading more chats' : 'Load more chats'}
-        </button>}
-        {pageError && <p role="status" className="yard-source-sidebar-error">{pageError}</p>}
-        </>}
+      {byConnection ? <section data-app-action-sidebar-section-heading="Connections">
+        <h2><button type="button" className="yard-source-projects-toggle" aria-label="Connections"
+          aria-expanded={connectionsOpen} aria-controls="yard-sidebar-connections"
+          aria-description={connectionsActivity ? 'Loaded chats: ' + connectionsActivity : undefined}
+          onClick={() => toggleGroup('connections')}>Connections<ChevronDown aria-hidden="true" size={13} />
+          <SidebarActivity text={connectionsActivity} /></button></h2>
+        <div id="yard-sidebar-connections" hidden={!connectionsOpen}>{connectionsOpen &&
+          [...(data ? [{ hostId: 'local', displayName: 'Local', autoConnect: false, data }] : []), ...remotes].map(host => {
+            const group = 'connection:' + host.hostId, open = preferences.collapsed[group] !== true;
+            const threads = recents.filter(thread => thread.hostId === host.hostId);
+            const source = sources.find(source => source.hostId === host.hostId);
+            const summary = open ? '' : activity(threads);
+            return <div key={host.hostId} data-source-sidebar-host={host.hostId}>
+              <button type="button" className="yard-source-action yard-sidebar-host sidebar-item hover:bg-primary-ghost-hover"
+                aria-expanded={open} aria-controls={'yard-sidebar-' + group}
+                aria-description={summary ? 'Loaded chats: ' + summary : undefined} onClick={() => toggleGroup(group)}>
+                <Monitor size={16} aria-hidden="true" /><span dir="auto">{host.displayName}</span>
+                <SidebarActivity text={summary} /><ChevronDown size={13} aria-hidden="true" className="yard-sidebar-host-chevron" />
+              </button>
+              <div id={'yard-sidebar-' + group} className="yard-sidebar-host-body" hidden={!open}>{open && <>
+                {source && recentRows(threads, group, [source])}
+                {connectionControl(host)}
+              </>}</div>
+            </div>;
+          })}
         </div>
-      </section>
-    </>;
-  }
-  function oneList() {
-    const all = sortSidebarThreads(sources.flatMap(source => source.data.threads.map(thread => ({ ...thread, hostId: source.hostId }))), preferences.sort, preferences.chatOrder);
-    const identity = (thread: { id: string; hostId: string }) => thread.hostId + ':' + thread.id;
-    const pinnedIds = new Set(sources.flatMap(source => source.data.pinnedIds.map(id => source.hostId + ':' + id)));
-    const pinned = sources.flatMap(source => source.data.pinnedIds.flatMap(id => all.find(thread => thread.id === id && thread.hostId === source.hostId) ?? []));
-    const unpinned = all.filter(thread => !pinnedIds.has(identity(thread)));
-    const explicit = new Map(customSections.flatMap(section => (section.threads ?? []).map(thread => [identity(thread), section.id])));
-    const groups = customSections.map(section => {
-      const members = unpinned.filter(thread => explicit.has(identity(thread))
-        ? explicit.get(identity(thread)) === section.id : !!thread.projectId && section.projectIds.includes(thread.projectId));
-      const ordered = section.items?.flatMap(item => item.type === 'thread'
-        ? members.filter(thread => thread.id === item.id && thread.hostId === item.hostId)
-        : members.filter(thread => thread.projectId === item.id && !explicit.has(identity(thread)))) ?? members;
-      return { ...section, rows: [...new Map([...ordered, ...members].map(thread => [identity(thread), thread])).values()] };
-    });
-    const placed = new Set(groups.flatMap(section => section.rows.map(identity)));
-    const recents = unpinned.filter(thread => !placed.has(identity(thread)));
-    const pendingIds = new Set(turnRequests.map(request => request.hostId + ':' + request.threadId));
-    function view(items: typeof all, limit: number) {
-      const scoped = items.map(thread => ({ ...thread, sourceThreadId: thread.id, id: identity(thread) }));
-      return visibleSidebarThreads(scoped, limit, scoped.find(thread => workspaceThreadRoute(thread.hostId, thread.sourceThreadId) === active)?.id, pendingIds);
-    }
-    function rows(items: ReturnType<typeof view>['rows'], section: RowSection) {
-      return items.map(thread => {
-        const original = all.find(item => identity(item) === thread.id)!;
-        return row(original, original.hostId, section, section);
-      });
-    }
-    const limit = recentLimits.get('all') ?? recentPageRows;
-    const recentView = view(recents, limit);
-    const open = preferences.collapsed.threads !== true;
-    return <>
-      {pinned.length > 0 && <section><h2>Pinned</h2>{pinned.map(thread => row(thread, thread.hostId, 'pinned', 'pinned'))}</section>}
-      {groups.map(section => {
-        const id = 'custom:' + (sources[0]?.hostId ?? 'local') + ':' + section.id;
-        const limit = projectLimits.get(id) ?? projectPreviewRows;
-        const sectionView = view(section.rows, limit);
-        return <section key={section.id} data-app-action-sidebar-section-heading={section.name} draggable={!pending}
-          onDragStart={event => { if (event.target === event.currentTarget) event.dataTransfer.setData('application/x-yard-sidebar', JSON.stringify({ type: 'section', id: section.id })); }}
-          onDragOver={event => { if (event.dataTransfer.types.includes('application/x-yard-sidebar')) event.preventDefault(); }}
-          onDrop={event => void dropOnSection(event, section.id)}>
-          <SidebarSectionHeading section={section} open={!section.collapsed} activity={sidebarActivity(section.rows, pendingIds)} toggle={() => toggleGroup(id)}
-            edit={() => setSectionDialog({ mode: 'rename', section })} remove={() => setSectionDialog({ mode: 'remove', section })}
-            markRead={() => void markSectionRead(section)} archive={() => setSectionDialog({ mode: 'archive', section })}
-            reorder={direction => void reorderSection(section.id, direction)} />
-          {!section.collapsed && <>{rows(sectionView.rows, `custom:${section.id}`)}
-            {sectionView.hidden > 0 && <button type="button" className="yard-source-project-more" onClick={() => setProjectLimits(previous => new Map(previous).set(id, limit + 10))}>Show more ({sectionView.hidden})</button>}
-            {!section.rows.length && <p className="yard-source-sidebar-empty">Drop chats or projects here</p>}
-          </>}
-        </section>;
-      })}
-      <section data-app-action-sidebar-section-heading="Recents"><h2><button type="button" className="yard-source-projects-toggle" aria-label="Recents" aria-expanded={open}
-        onClick={() => toggleGroup('recents:all')}>Recents{!open && <SidebarActivity text={sidebarActivity(recents)} />}</button></h2>
-        {open && <>{rows(recentView.rows, 'recent')}
-          {!recents.length && !sources.some(source => source.data.nextCursor) && <p className="yard-source-sidebar-empty">No chats</p>}
-          {recentView.hidden > 0 && <button type="button" className="yard-source-project-more" onClick={() => setRecentLimits(previous => new Map(previous).set('all', limit + recentPageRows))}>Show more ({recentView.hidden})</button>}
-          {sources.filter(source => source.data.nextCursor).map(source => <button type="button" key={source.hostId} className="yard-source-project-more"
-            data-source-recent-more="" data-retry={pageErrors.has(source.hostId) || undefined}
-            onClick={() => void showMore(source.hostId, source.data.threads.length, source.data.threads.length, source.data.nextCursor).then(() =>
-              setRecentLimits(previous => new Map(previous).set('all', limit + recentPageRows)))}>
-            {pageErrors.get(source.hostId) ? 'Retry loading ' : 'Load more chats from '}{source.displayName}</button>)}
-        </>}
-      </section>
+      </section> : <>
+        {sources.length > 0 && <section data-app-action-sidebar-section-heading="Recents">
+          <h2><button type="button" className="yard-source-projects-toggle" aria-label="Recents"
+            aria-expanded={recentsOpen} aria-controls="yard-sidebar-recents"
+            aria-description={recentsActivity ? 'Loaded chats: ' + recentsActivity : undefined}
+            onClick={() => toggleGroup('threads')}>Recents<SidebarActivity text={recentsActivity} /></button></h2>
+          <div id="yard-sidebar-recents" hidden={!recentsOpen}>{recentsOpen && recentRows(recents, 'recents', sources)}</div>
+        </section>}
+        {remotes.filter(remote => !remote.data || remote.error).map(remote =>
+          <div key={remote.hostId} data-source-sidebar-host={remote.hostId}>{connectionControl(remote, true)}</div>)}
+      </>}
     </>;
   }
   return <div id="app-shell-sidebar" className="select-none relative box-border flex h-full w-full isolate flex-col">
@@ -648,16 +657,7 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
       <SidebarOptions preferences={preferences} change={changePreference} create={() => setSectionDialog({ mode: 'create' })} />
       {syncError && <p role="status" className="yard-source-sidebar-error">{syncError}</p>}
       {sectionThreads.error && <p role="alert" className="yard-source-sidebar-error">{sectionThreads.error} <button type="button" onClick={sectionThreads.retry}>Retry loading section chats</button></p>}
-      {preferences.organize === 'list' ? oneList() : sources.find(source => source.hostId === 'local') && <>{preferences.organize === 'connection' && <h2>Local</h2>}{sections(sources.find(source => source.hostId === 'local')!.data, 'local')}</>}
-      {remotes.map(remote => <div key={remote.hostId} className="yard-source-remote" data-source-sidebar-host={remote.hostId}>
-        <h2>{remote.displayName}</h2>
-        {preferences.organize !== 'list' && remote.data && sections(sources.find(source => source.hostId === remote.hostId)!.data, remote.hostId)}
-        {(!remote.data || remote.error) && <button type="button" className="yard-source-action sidebar-item hover:bg-primary-ghost-hover"
-          disabled={remote.pending} onClick={() => connect(remote.hostId)}>
-          {remote.pending ? 'Connecting…' : remote.error ? 'Try again' : 'Connect'}
-        </button>}
-        {remote.error && <p className="yard-source-sidebar-error" role="alert">{remote.error}</p>}
-      </div>)}
+      {navigationSections()}
     </nav>
     <SidebarProfile navigate={select} />
     {menu && <SidebarThreadMenu key={menu.key} x={menu.x} y={menu.y} trigger={menu.trigger} pinned={menu.pinned}

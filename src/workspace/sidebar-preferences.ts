@@ -5,7 +5,8 @@ export type SidebarOrganization = 'project' | 'connection' | 'list';
 export type SidebarSort = 'updated_at' | 'created_at' | 'manual';
 export const projectExpandedKey = (id: string) => 'sidebar-project-expanded-v1-codex:' + id;
 export const chatOrderKey = 'unified-sidebar-chat-order-v1';
-export const chatItemKey = (id: string) => 'codex:thread:local:' + id;
+export const chatItemKey = (id: string, hostId = 'local') => hostId === 'local'
+  ? 'codex:thread:local:' + id : 'yard:thread:' + encodeURIComponent(hostId) + ':' + id;
 
 export function sidebarPreferences(atoms: Record<string, unknown>) {
   const organize = atoms['sidebar-organize-mode-v1'];
@@ -20,11 +21,12 @@ export function sidebarPreferences(atoms: Record<string, unknown>) {
   };
 }
 
-export function sortSidebarThreads<T extends StartupThread>(threads: readonly T[], sort: SidebarSort, order: readonly string[] = []): T[] {
+export function sortSidebarThreads<T extends StartupThread & { hostId?: string }>(threads: readonly T[], sort: SidebarSort, order: readonly string[] = []): T[] {
   if (sort === 'manual') {
     const positions = new Map(order.map((id, index) => [id, index]));
-    return [...threads].sort((a, b) => (positions.get(a.id) ?? positions.get(chatItemKey(a.id)) ?? Infinity) -
-      (positions.get(b.id) ?? positions.get(chatItemKey(b.id)) ?? Infinity) || compareStartupThreads(a, b));
+    const position = (thread: T) => positions.get(chatItemKey(thread.id, thread.hostId)) ??
+      positions.get(thread.id) ?? positions.get(chatItemKey(thread.id)) ?? Infinity;
+    return [...threads].sort((a, b) => position(a) - position(b) || compareStartupThreads(a, b));
   }
   return [...threads].sort(sort === 'created_at' ? (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || compareStartupThreads(a, b)
     : compareStartupThreads);

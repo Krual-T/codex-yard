@@ -21,19 +21,21 @@ const local = await createFakeCodex(localDir), remote = await createFakeCodex(re
 const threadId = '00000000-0000-4000-8000-000000000001';
 const hostId = 'remote-ssh-discovered:source-fixture';
 const host = { hostId, displayName: 'SSH fixture', sshAlias: 'fixture', sshHost: 'fixture.invalid', sshPort: null, identity: null };
+const offline = { ...host, hostId: 'remote-ssh-discovered:offline-fixture', displayName: 'Offline fixture', sshAlias: 'offline-fixture' };
 const project = { id: 'ssh-fixture-project', hostId, label: 'SSH fixture project', remotePath: remoteDir };
 const remoteRoute = workspaceThreadRoute(hostId, threadId);
 const text = 'Test attachment on the selected host.\n';
 const childId = 'same-saved-side-chat';
 const report = { localWorkspaceMs: 0, checks: [] as string[], errors: [] as string[] };
 const output = resolve(process.env.AGENTS_SOURCE_SSH_EVIDENCE ?? '.local/source-workspace-ssh');
+const sidebarOnly = process.argv.includes('--sidebar-only');
 await mkdir(output, { recursive: true });
 let allowRemote!: () => void;
 const remoteGate = new Promise<void>(resolve => { allowRemote = resolve; });
 let app: Awaited<ReturnType<typeof createNativeWorkbench>> | undefined;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 
-try {
+async function verify() {
   await writeFile(join(dataDir, 'native-state.json'), JSON.stringify({ globals: {
     'remote-connection-auto-connect-by-host-id': { [hostId]: true },
   } }));
@@ -105,8 +107,8 @@ try {
     return {};
   });
   app = await createNativeWorkbench({ port: 0, sourceWorkspace: true, dataDir, workspace: root,
-    codexHome: localDir, socketPath: local.socketPath, hostCatalog: { hosts: [host], projects: [project], assignments: {} },
-    sshStream: (_host, paths) => { paths?.({ homeDirectory: remoteDir, codexHome: remoteDir }); return createConnection(remote.socketPath); },
+    codexHome: localDir, socketPath: local.socketPath, hostCatalog: { hosts: [host, offline], projects: [project], assignments: {} },
+    sshStream: (target, paths) => { assert.equal(target.hostId, hostId); paths?.({ homeDirectory: remoteDir, codexHome: remoteDir }); return createConnection(remote.socketPath); },
     remoteFileCommand: async (target, command, maxBytes, signal) => {
       assert.equal(target.hostId, hostId);
       assert.ok(command.includes(remoteDir) && /^(stat -L |realpath -ze |test -f )/.test(command), 'only the fixture remote file store is inspected');
@@ -118,6 +120,7 @@ try {
     args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  if (sidebarOnly) await page.route(/\/(?:workbench-pinned-entry|app-initial-[\w-]+)\.js(?:\?|$)/, route => route.abort());
   page.on('pageerror', error => report.errors.push(error.message));
   const editor = page.locator('.yard-source-main').getByRole('textbox', { name: 'Work with Codex' });
   const sidebar = page.locator('#app-shell-sidebar');
@@ -130,7 +133,7 @@ try {
   await localRow.waitFor();
   await editor.waitFor();
   await page.getByText('Local history on its own host', { exact: true }).waitFor();
-  await sidebar.getByRole('button', { name: 'Connecting…', exact: true }).waitFor();
+  await sidebar.getByRole('button', { name: 'Connecting to ' + host.displayName, exact: true }).waitFor();
   assert.equal(await remoteRow.count(), 0);
   report.localWorkspaceMs = await page.evaluate(() => new Promise<number>(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now())))));
@@ -141,6 +144,47 @@ try {
   allowRemote();
   await sidebar.getByRole('button', { name: project.label, exact: true }).waitFor();
   await remoteRow.waitFor();
+  const heading = (name: string) => sidebar.locator('[data-app-action-sidebar-section-heading="' + name + '"]');
+  const remoteRecent = heading('Recents').getByRole('button', { name: 'Remote thread', exact: true });
+  await remoteRecent.waitFor();
+  assert.equal(await projects.count(), 1);
+  assert.equal(await heading('Recents').count(), 1);
+  assert.equal(await heading('Connections').count(), 0);
+  assert.equal(await sidebar.locator('[data-source-sidebar-host="' + hostId + '"]').count(), 0);
+  assert.equal(await localRow.getAttribute('aria-current'), 'page');
+  assert.equal(await remoteRecent.getAttribute('aria-current'), null);
+  await sidebar.getByRole('button', { name: 'Connect to ' + offline.displayName, exact: true }).waitFor();
+  await sidebar.screenshot({ path: join(output, 'sidebar-by-project.png') });
+  async function organize(value: string) {
+    await sidebar.getByRole('button', { name: 'Chat sidebar options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Organize sidebar', exact: true }).click();
+    await page.getByRole('menuitem', { name: value, exact: true }).click();
+  }
+  await organize('By connection');
+  await heading('Connections').getByRole('button', { name: host.displayName, exact: true }).waitFor();
+  assert.equal(await heading('Connections').count(), 1);
+  assert.equal(await projects.count(), 0);
+  assert.equal(await heading('Recents').count(), 0);
+  const connectedGroup = heading('Connections').locator('[data-source-sidebar-host="' + hostId + '"]');
+  const offlineGroup = heading('Connections').locator('[data-source-sidebar-host="' + offline.hostId + '"]');
+  const deviceButton = connectedGroup.getByRole('button', { name: host.displayName, exact: true });
+  await connectedGroup.getByRole('button', { name: 'Remote thread', exact: true }).waitFor();
+  await offlineGroup.getByRole('button', { name: 'Connect', exact: true }).waitFor();
+  await deviceButton.click();
+  assert.equal(await deviceButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(await connectedGroup.getByRole('button', { name: 'Remote thread', exact: true }).count(), 0);
+  assert.equal(await localRow.isVisible(), true);
+  await deviceButton.click();
+  await sidebar.screenshot({ path: join(output, 'sidebar-by-connection.png') });
+  await organize('In one list');
+  await remoteRecent.waitFor();
+  assert.equal(await heading('Recents').count(), 1);
+  assert.equal(await projects.count(), 0);
+  assert.equal(await heading('Connections').count(), 0);
+  assert.equal(await heading('Recents').locator('[data-app-action-sidebar-thread-id="local:' + threadId + '"]').count(), 1);
+  await organize('By project');
+  await remoteRow.waitFor();
+  report.checks.push('One shared Projects and Recents, one device section in By connection, and host-scoped rows in all three modes');
   const pagedThreads = Array.from({ length: 52 }, (_, index) => fixtureThread(
     '10000000-0000-4000-8000-' + String(index).padStart(12, '0'), localDir,
     { name: 'Paged external ' + index, updatedAt: local.threads.get(threadId)!.updatedAt - index - 1 }));
@@ -150,10 +194,15 @@ try {
     .filter({ has: page.locator('[data-app-action-sidebar-thread-host-id="local"]') });
   await localRecents.getByRole('button', { name: pagedThreads[0]!.name!, exact: true }).waitFor();
   const lastPaged = pagedThreads.at(-1)!;
-  for (let page = 0; page < 4 && !await localRecents.getByRole('button', { name: lastPaged.name!, exact: true }).isVisible(); page++) {
-    await localRecents.getByRole('button', { name: 'Load more chats', exact: true }).press('Enter');
+  const lastRow = localRecents.getByRole('button', { name: lastPaged.name!, exact: true });
+  const scroll = sidebar.locator('[data-app-action-sidebar-scroll]');
+  await scroll.hover();
+  for (let attempt = 0; attempt < 15 && !await lastRow.isVisible(); attempt++) {
+    await page.mouse.wheel(0, 1800);
+    await delay(150);
   }
-  await localRecents.getByRole('button', { name: lastPaged.name!, exact: true }).waitFor();
+  await lastRow.waitFor();
+  await scroll.evaluate(node => { node.scrollTop = 0; });
   const pageReads = local.calls('thread/list').filter(call => call.params.cursor === '50').length;
   local.archived.add(lastPaged.id);
   local.broadcast({ method: 'thread/archived', params: { threadId: lastPaged.id } });
@@ -241,6 +290,10 @@ try {
   await page.getByText('Remote history on its own host', { exact: true }).waitFor();
   assert.equal(await editor.innerText(), 'remote draft kept');
   report.checks.push('Different persisted drafts for equal thread IDs, including reload and the legacy SSH link');
+  if (sidebarOnly) {
+    assert.deepEqual(report.errors, []);
+    return;
+  }
 
   const summary = page.getByRole('complementary', { name: 'Conversation summary', exact: true });
   const sidechat = page.getByRole('complementary', { name: 'Side chat', exact: true });
@@ -464,6 +517,9 @@ try {
   assert.equal(await pinned.count(), 0);
   report.checks.push('Remote project history, rename, durable pin and unpin, and archive do not write to the local thread with the same ID');
   assert.deepEqual(report.errors, []);
+}
+try {
+  await verify();
 } catch (error) {
   const page = browser?.contexts()[0]?.pages()[0];
   if (page) {
