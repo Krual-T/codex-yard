@@ -26,7 +26,7 @@ import { record, readMethods, writeMethods } from './protocol.ts';
 import type { HostMessage, ObjectValue } from './protocol.ts';
 import { createThreadProjects } from './thread-projects.ts';
 import { createThreadPins } from './thread-pins.ts';
-import { createBackendSidebarState } from './backend-sidebar-state.ts';
+import { createBackendSidebarState, PINNED_SECTION_ID } from './backend-sidebar-state.ts';
 import { PrewarmedThreads } from './prewarmed-threads.ts';
 import { sidechatBoundary, sidechatInstructions } from './browser-sidechat-threads.ts';
 import type { ThreadProjectOperation } from './thread-projects.ts';
@@ -1151,8 +1151,37 @@ export async function createNativeWorkbench(options: Options = {}) {
           archived: false, modelProviders: null, sourceKinds: [], useStateDbOnly: true,
           ...(searchTerm ? { searchTerm } : {}), ...(cursor === undefined ? {} : { cursor }) }));
         if (!searchTerm) await sidebar.observeThreadList(hostId, result);
-        const pins = hostId === 'local' ? undefined : (await sidebar.pins.list({ hostId })).threadIds;
-        const snapshot = startupSidebar(result.data as unknown as ObjectValue[], globals, result.readStates ?? {}, hostId, pins, workspaceLocale(settings.localeOverride));
+        // The local snapshot is ready before listening; do not refresh the whole catalog here.
+        const nativePins = sidebar.supportsHost(hostId);
+        const pins = hostId === 'local' && nativePins
+          ? sidebar.cachedSectionSnapshot(hostId).pinnedThreadIds : (await sidebar.pins.list({ hostId })).threadIds;
+        const locale = workspaceLocale(settings.localeOverride);
+        const snapshot = startupSidebar(result.data as unknown as ObjectValue[], globals, result.readStates ?? {}, hostId, pins, locale);
+        if (nativePins && !searchTerm && cursor === undefined && pins.length) {
+          const recent = new Set(snapshot.threads.map(thread => thread.id));
+          const missing = new Set(pins.filter(id => !recent.has(id)));
+          // Pinned membership is independent of the history cursor. Only read
+          // the native Pinned section if the recent page cannot render it.
+          if (missing.size) {
+            const pinnedThreads: NonNullable<typeof snapshot.pinnedThreads> = [];
+            const seen = new Set<string>();
+            let pinCursor: string | undefined;
+            try {
+              do {
+                const page = prewarmedThreads.filterList(hostId, await connection.request('thread/list', {
+                  sectionId: PINNED_SECTION_ID, limit: 50, archived: false, sourceKinds: [], useStateDbOnly: true,
+                  sortKey: 'section_position', sortDirection: 'asc', ...(pinCursor ? { cursor: pinCursor } : {}),
+                }));
+                pinnedThreads.push(...startupSidebar(page.data as unknown as ObjectValue[], globals, page.readStates ?? {}, hostId, pins, locale)
+                  .threads.filter(thread => missing.delete(thread.id)));
+                pinCursor = page.nextCursor || undefined;
+                if (!pinCursor || seen.has(pinCursor)) break;
+                seen.add(pinCursor);
+              } while (missing.size);
+            } catch (error) { console.error('Pinned sidebar rows:', error instanceof Error ? error.message : error); }
+            snapshot.pinnedThreads = pinnedThreads;
+          }
+        }
         if (options.sourceWorkspace && !searchTerm) {
           snapshot.nextCursor = result.nextCursor;
           if (hostId === 'local' && cursor === undefined) snapshot.selectedProject = startupProjectSelection(globals['selected-project']);

@@ -193,9 +193,9 @@ function App() {
         for (const thread of next.threads) unlistedThreads.current.delete(thread.id);
         for (const thread of unlistedThreads.current.values()) next = recentThread(next, thread);
       }
-      const listedIds = new Set(next.threads.map(thread => thread.id));
-      // Confirm only ordinary loaded rows. Hidden or off-page conversations
-      // cannot block this sidebar refresh or enter through a metadata read.
+      const listedIds = new Set([...next.threads, ...next.pinnedThreads ?? []].map(thread => thread.id));
+      // Confirm only rows provided by the sidebar lists. A metadata read
+      // cannot introduce other conversations into this snapshot.
       const confirmations = await Promise.all([...(changed ?? [])].filter(id => listedIds.has(id)).map(async id => {
         try { return { id, result: await readSidebarThread(id, hostId) }; }
         catch { return { id, result: undefined }; }
@@ -210,19 +210,21 @@ function App() {
       for (const id of changed ?? []) if (!listedIds.has(id)) changed?.delete(id);
       const apply = (previous?: StartupSidebar) => {
         if (revisions.get(hostId) !== revision) return previous;
-        const previousRows = new Map(previous?.threads.map(row => [row.id, row]));
-        return { ...next, threads: next.threads.map(row => {
+        const previousRows = new Map([...previous?.pinnedThreads ?? [], ...previous?.threads ?? []].map(row => [row.id, row]));
+        const reconcile = (row: StartupThread) => {
           const result = confirmed.get(row.id);
           if (result) return reconcileSidebarThread(row, result);
           // Keep the last confirmed row while its metadata read is unavailable.
           // It can leave only through the ordinary list or an archive event.
           return failed.has(row.id) ? previousRows.get(row.id) ?? row : row;
-        }).sort(compareStartupThreads) };
+        };
+        return { ...next, threads: next.threads.map(reconcile).sort(compareStartupThreads),
+          pinnedThreads: next.pinnedThreads?.map(reconcile) };
       };
       setNames(previous => {
         if (revisions.get(hostId) !== revision) return previous;
         const names = new Map(previous);
-        for (const thread of next.threads) {
+        for (const thread of [...next.threads, ...next.pinnedThreads ?? []]) {
           const key = workspaceThreadRoute(hostId, thread.id);
           if (names.get(key) === thread.title) names.delete(key);
         }
@@ -279,9 +281,11 @@ function App() {
       // Completion keeps the row until its activity and receipt are confirmed
       // together. An active=false event alone must not hide the conversation.
       if (hostId && threadId && (removed || active === true)) {
+        const updateRows = (rows: StartupThread[]) => removed ? rows.filter(thread => thread.id !== threadId)
+          : rows.map(thread => thread.id === threadId ? { ...thread, active: true as const } : thread);
         const update = (previous?: StartupSidebar) => previous && {
-          ...previous, threads: removed ? previous.threads.filter(thread => thread.id !== threadId)
-            : previous.threads.map(thread => thread.id === threadId ? { ...thread, active: true as const } : thread),
+          ...previous, threads: updateRows(previous.threads),
+          pinnedThreads: previous.pinnedThreads && updateRows(previous.pinnedThreads),
         };
         if (hostId === 'local') { if (removed) unlistedThreads.current.delete(threadId); setData(update); }
         else setSnapshots(previous => {
@@ -446,6 +450,7 @@ function App() {
     if (!ids.length) return;
     const archived = new Set(ids);
     const removeThread = (previous?: StartupSidebar) => previous && { ...previous, threads: previous.threads.filter(thread => !archived.has(thread.id)),
+      pinnedThreads: previous.pinnedThreads?.filter(thread => !archived.has(thread.id)),
       pinnedIds: previous.pinnedIds.filter(value => !archived.has(value)) };
     if (hostId === 'local') {
       for (const id of ids) unlistedThreads.current.delete(id);
@@ -475,7 +480,7 @@ function App() {
     } finally { archiving.current = false; }
   }
   const threadSidebar = hostId === 'local' ? data : snapshots.get(hostId)?.data;
-  const selectedThread = threadSidebar?.threads.find(thread => thread.id === id);
+  const selectedThread = threadSidebar?.threads.find(thread => thread.id === id) ?? threadSidebar?.pinnedThreads?.find(thread => thread.id === id);
   const title = route ? names.get(route) ?? (page?.thread?.name?.trim() || selectedThread?.title ||
     (page?.thread ? threadDisplayTitle(page.thread.name, page.thread.preview) : undefined)) : undefined;
   const threadProject = threadSidebar?.projects.find(project => project.id === (page?.thread?.projectId ?? selectedThread?.projectId));
@@ -485,10 +490,11 @@ function App() {
   }, [data, localThreadProjectId, projectId, saveProject]);
   function displayNames(data: StartupSidebar | undefined, hostId: string) {
     if (!data || !names.size) return data;
-    return { ...data, threads: data.threads.map(thread => {
+    const applyName = (thread: StartupThread) => {
       const name = names.get(workspaceThreadRoute(hostId, thread.id));
       return name ? { ...thread, title: name } : thread;
-    }) };
+    };
+    return { ...data, threads: data.threads.map(applyName), pinnedThreads: data.pinnedThreads?.map(applyName) };
   }
   const remotes = hosts.map(host => {
     const snapshot = snapshots.get(host.hostId);

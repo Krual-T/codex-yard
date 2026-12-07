@@ -25,7 +25,7 @@ import { nativeFixture } from './native-fixture.ts';
 import { sidechatBoundary, sidechatInstructions } from '../src/native/browser-sidechat-threads.ts';
 
 async function fixture(t: import('node:test').TestContext, httpFetch?: typeof fetch, snapshot?: { data: string; metadata: unknown },
-  remote: { hostCatalog?: HostCatalog; sshStream?: typeof createSshProxyStream; remoteFileCommand?: RemoteFileCommand; embeddingOrigins?: string[] } = {}) {
+  remote: { hostCatalog?: HostCatalog; sshStream?: typeof createSshProxyStream; remoteFileCommand?: RemoteFileCommand; embeddingOrigins?: string[]; sourceWorkspace?: boolean } = {}) {
   const root = await mkdtemp('/tmp/aw-native-test-');
   const fake = await createFakeCodex(root);
   const fileRpc = fileDaemonFixture();
@@ -260,6 +260,58 @@ test('sidebar pins persist in the backend, notify other pages, preserve concurre
   assert.deepEqual(h.fake.sectionMembers.get(PINNED_SECTION_ID), ['b', 'new']);
   assert.deepEqual((await host('list-pinned-threads')).body.threadIds, ['b', 'new']);
   assert.equal(JSON.parse(await readFile(join(h.root, 'data/native-state.json'), 'utf8')).globals['pinned-thread-ids'], undefined);
+});
+
+test('startup sidebar isolates local and SSH pins even when thread IDs match', async t => {
+  const root = await mkdtemp('/tmp/aw-sidebar-pins-'), remote = await createFakeCodex(root);
+  t.after(async () => { await remote.close(); await rm(root, { recursive: true, force: true }); });
+  const hostId = 'remote-ssh-discovered:pins';
+  const h = await fixture(t, undefined, undefined, {
+    sourceWorkspace: true,
+    hostCatalog: { hosts: [{ hostId, displayName: 'SSH fixture', sshAlias: 'pins', sshHost: 'fixture', sshPort: null, identity: null }],
+      projects: [], assignments: {} },
+    sshStream: () => createConnection(remote.socketPath),
+  });
+  const client = await h.connect(), threadId = 'same-thread-id';
+  h.fake.threads.set(threadId, fixtureThread(threadId, h.root, { name: 'Local chat' }));
+  remote.threads.set(threadId, fixtureThread(threadId, root, { name: 'SSH chat' }));
+  let sequence = 0;
+  async function host(endpoint: string, body: Record<string, unknown>) {
+    const requestId = 'scoped-pin-' + ++sequence;
+    client.send({ type: 'fetch', requestId, url: 'vscode://codex/' + endpoint, body: JSON.stringify(body) });
+    const response = await client.until(message => message.type === 'fetch-response' && message.requestId === requestId);
+    assert.equal(response.responseType, 'success', JSON.stringify(response));
+    return response.body;
+  }
+  assert.deepEqual((await host('startup-sidebar', { hostId })).pinnedIds, []);
+  await host('set-thread-pinned', { hostId, threadId, pinned: true });
+  assert.deepEqual((await host('startup-sidebar', { hostId })).pinnedIds, [threadId]);
+  const sectionsRead = h.fake.calls('threadSection/list').length;
+  const local = await host('startup-sidebar', { hostId: 'local' });
+  assert.equal(local.threads[0].id, threadId);
+  assert.deepEqual(local.pinnedIds, [], 'the SSH pin must not appear in the local snapshot');
+  assert.equal(h.fake.calls('threadSection/list').length, sectionsRead, 'local startup reuses the host snapshot');
+  await host('set-thread-pinned', { hostId: 'local', threadId, pinned: true });
+  await host('set-thread-pinned', { hostId, threadId, pinned: false });
+  assert.deepEqual((await host('startup-sidebar', { hostId: 'local' })).pinnedIds, [threadId]);
+  assert.deepEqual((await host('startup-sidebar', { hostId })).pinnedIds, []);
+  for (const [fake, cwd] of [[h.fake, h.root], [remote, root]] as const) for (let i = 1; i <= 50; i++) {
+    const id = 'newer-' + i;
+    fake.threads.set(id, fixtureThread(id, cwd, { updatedAt: 1_700_000_000 + i }));
+  }
+  const initial = await host('startup-sidebar', { hostId: 'local' });
+  assert.equal(initial.threads.length, 50);
+  assert.ok(initial.threads.every((row: { id: string }) => row.id !== threadId));
+  assert.deepEqual(initial.pinnedThreads.map((row: { id: string; title: string }) => [row.id, row.title]), [[threadId, 'Local chat']]);
+  assert.ok(initial.nextCursor, 'Pins must not consume the history cursor');
+  const second = await host('startup-sidebar', { hostId: 'local', cursor: initial.nextCursor });
+  assert.deepEqual(second.threads.map((row: { id: string }) => row.id), [threadId]);
+  assert.equal(second.pinnedThreads, undefined);
+  assert.equal((await host('startup-sidebar', { hostId })).pinnedThreads, undefined, 'The local pin must not supplement the SSH snapshot');
+  await host('set-thread-pinned', { hostId, threadId, pinned: true });
+  assert.equal((await host('startup-sidebar', { hostId })).pinnedThreads[0].title, 'SSH chat');
+  await host('set-thread-pinned', { hostId: 'local', threadId, pinned: false });
+  assert.equal((await host('startup-sidebar', { hostId: 'local' })).pinnedThreads, undefined);
 });
 
 test('explicit creation gives two same-name sections distinct native identities and deleting one preserves the other', async t => {

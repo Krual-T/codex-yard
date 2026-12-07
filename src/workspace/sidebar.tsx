@@ -109,6 +109,12 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
   const allThreads = sortSidebarThreads(sources.flatMap(source => source.data.threads.map(thread => ({ ...thread, hostId: source.hostId }))),
     preferences.sort, preferences.chatOrder);
   const threadsByKey = new Map(allThreads.map(thread => [sidebarIdentity(thread), thread]));
+  for (const source of sources) for (const thread of source.data.pinnedThreads ?? []) {
+    const key = workspaceThreadRoute(source.hostId, thread.id);
+    if (!threadsByKey.has(key) && source.data.pinnedIds.includes(thread.id)) {
+      threadsByKey.set(key, { ...decorateThread(thread, source.hostId), hostId: source.hostId });
+    }
+  }
   const pinned = sources.flatMap(source => source.data.pinnedIds.flatMap(id => threadsByKey.get(workspaceThreadRoute(source.hostId, id)) ?? []));
   const pinnedKeys = new Set(pinned.map(sidebarIdentity));
   const sectionByThread = new Map(customSections.flatMap(section => (section.threads ?? []).map(thread => [sidebarIdentity(thread), section.id] as const)));

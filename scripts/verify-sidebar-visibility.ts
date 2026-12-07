@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { Page } from 'playwright-core';
+import { PINNED_SECTION_ID } from '../src/native/backend-sidebar-state.ts';
 import { createNativeWorkbench } from '../src/native/server.ts';
 import type { StartupSidebar } from '../src/native/startup-sidebar.ts';
 import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/fake-codex.ts';
@@ -25,6 +26,7 @@ for (const [i, id] of ids.entries()) {
     status: active ? { type: 'active', activeFlags: i === 18 ? ['waitingOnApproval'] : i === 19 ? ['waitingOnUserInput'] : [] } : { type: 'idle' },
     turns: [fixtureTurn('turn-' + i, [agentItem('answer-' + i, 'Synthetic answer ' + i)], active ? 'inProgress' : 'completed')] }));
 }
+fake.defaultResult('thread/section/move', { threadId: ids[64], sectionId: PINNED_SECTION_ID, beforeThreadId: null });
 fake.threads.get(ids[16])!.turns = Array.from({ length: 6 }, (_, i) => fixtureTurn(`turn-16-${i}`,
   [agentItem(`answer-16-${i}`, `Paginated answer ${i}`)]));
 fake.readStates.set(ids[16], { revision: 'unread-16', firstUnread: { type: 'turn', turnId: 'turn-16-0' } });
@@ -50,6 +52,7 @@ const browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-timer-throttling'] });
 const checks: string[] = [], errors: string[] = [], pages: Page[] = [];
 const selector = (id: string) => `[data-in-project] [data-app-action-sidebar-thread-id="local:${id}"]`;
+const oldPin = '#yard-sidebar-pinned [data-app-action-sidebar-thread-id="local:' + ids[64] + '"]';
 const projectRows = (page: Page) => page.locator('[data-in-project] [data-app-action-sidebar-thread-row]');
 const notify = (method: string, id: string) => fake.broadcast({ method, params: { threadId: id,
   ...(method === 'thread/status/changed' ? { status: fake.threads.get(id)!.status } : {}),
@@ -72,6 +75,7 @@ try {
     await page.goto(app.url + (i ? '/' : '/local/' + ids[25]), { waitUntil: 'commit' });
     await page.locator('.yard-source-frame').waitFor();
     await state(page, ids[6], 'working');
+    await page.locator(oldPin).waitFor();
     assert.deepEqual((await projectRows(page).evaluateAll(rows => rows.slice(0, 5).map(row => row.getAttribute('data-app-action-sidebar-thread-title')))),
       ['Visibility chat 0', 'Visibility chat 1', 'Visibility chat 2', 'Visibility chat 3', 'Visibility chat 4']);
     for (const index of [6, 7, 8, 9, 10, 11, 12, 16, 18, 19]) assert.equal(await page.locator(selector(ids[index])).count(), 1);
@@ -183,6 +187,7 @@ try {
   await state(page, ids[25], 'absent');
   await other.reload({ waitUntil: 'commit' });
   await state(other, ids[6], 'unread');
+  await other.locator(oldPin).waitFor();
   assert.equal(await other.locator(`[data-app-action-sidebar-thread-id="local:${ids[25]}"]`).count(), 0);
   checks.push('Host-scoped notifications leave local rows alone; archiving the open chat and reloading cannot restore it.');
 
@@ -193,6 +198,8 @@ try {
     await page.waitForFunction(before => document.querySelectorAll('[data-app-action-sidebar-thread-row]').length > before, before);
   }
   await state(page, ids[60], 'working');
+  assert.equal(await page.locator(`[data-app-action-sidebar-thread-id="local:${ids[64]}"]`).count(), 1);
+  checks.push('A pinned chat behind the first 50 history rows appears on load and reload, without duplication when older history is loaded.');
   await other.evaluate(() => {
     const target = window as unknown as { visibilityReconnects: number };
     target.visibilityReconnects = 0;
