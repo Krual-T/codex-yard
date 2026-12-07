@@ -8,7 +8,7 @@ test('startup navigation metadata respects memberships and full titles without e
   const globals = {
     'local-projects': { parent: { name: 'Parent', rootPaths: ['/workspace'] }, child: { name: 'Child', rootPaths: ['/workspace/child'] } },
     'thread-project-assignments': { assigned: { projectKind: 'local', projectId: 'parent' }, projectless: { projectKind: 'local', projectId: 'parent' } },
-    'projectless-thread-ids': ['projectless'], 'pinned-thread-ids': ['assigned'],
+    'projectless-thread-ids': ['projectless'], 'pinned-thread-ids': ['other-host-pin'],
   };
   const common = { cwd: '/workspace/child', turns: [{ private: 'tool-output' }], path: '/private/rollout.jsonl' };
   const result = startupSidebar([
@@ -17,7 +17,7 @@ test('startup navigation metadata respects memberships and full titles without e
     { ...common, id: 'nested', name: 'x'.repeat(1000) },
     { ...common, id: 'ambient', threadSource: 'ambient_suggestions' },
     { ...common, id: 'temporary', ephemeral: true },
-  ], globals);
+  ], globals, {}, 'local', ['assigned']);
   assert.deepEqual(result.projects, [{ id: 'parent', label: 'Parent' }, { id: 'child', label: 'Child' }]);
   assert.deepEqual(result.pinnedIds, ['assigned']);
   assert.equal(result.selectedProjectId, null);

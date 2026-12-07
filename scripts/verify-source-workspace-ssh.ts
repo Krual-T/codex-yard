@@ -198,6 +198,20 @@ async function verify() {
   await page.mouse.move(600, 150);
   await sidebar.screenshot({ path: join(output, 'sidebar-by-project.png') });
   report.checks.push('No Chats wrapper; Pinned and Projects persist collapse; project controls, remote origins and online/offline dots appear on the correct rows');
+  const pinnedRemote = heading('Pinned').getByRole('button', { name: 'Remote thread', exact: true });
+  await remoteRecent.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+  await pinnedRemote.waitFor();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await pinnedRemote.waitFor();
+  await pinnedRow.waitFor();
+  await heading('Recents').getByRole('button', { name: 'Local thread', exact: true }).waitFor();
+  assert.equal(await heading('Pinned').getByRole('button', { name: 'Local thread', exact: true }).count(), 0);
+  await pinnedRemote.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+  await pinnedRemote.waitFor({ state: 'detached' });
+  await remoteRecent.waitFor();
+  report.checks.push('A remote pin stays in Pinned after reload without pinning the local conversation with the same ID');
   const addProjectButton = projectHeading.getByRole('button', { name: 'Add new project', exact: true });
   async function addProject(device: string, folder: string) {
     await addProjectButton.click();

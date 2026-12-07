@@ -1151,7 +1151,9 @@ export async function createNativeWorkbench(options: Options = {}) {
           archived: false, modelProviders: null, sourceKinds: [], useStateDbOnly: true,
           ...(searchTerm ? { searchTerm } : {}), ...(cursor === undefined ? {} : { cursor }) }));
         if (!searchTerm) await sidebar.observeThreadList(hostId, result);
-        const pins = hostId === 'local' ? undefined : (await sidebar.pins.list({ hostId })).threadIds;
+        // The local snapshot is ready before listening; do not refresh the whole catalog here.
+        const pins = hostId === 'local' && sidebar.supportsHost(hostId)
+          ? sidebar.cachedSectionSnapshot(hostId).pinnedThreadIds : (await sidebar.pins.list({ hostId })).threadIds;
         const snapshot = startupSidebar(result.data as unknown as ObjectValue[], globals, result.readStates ?? {}, hostId, pins, workspaceLocale(settings.localeOverride));
         if (options.sourceWorkspace && !searchTerm) {
           snapshot.nextCursor = result.nextCursor;
