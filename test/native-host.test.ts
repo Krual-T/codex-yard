@@ -295,6 +295,23 @@ test('startup sidebar isolates local and SSH pins even when thread IDs match', a
   await host('set-thread-pinned', { hostId, threadId, pinned: false });
   assert.deepEqual((await host('startup-sidebar', { hostId: 'local' })).pinnedIds, [threadId]);
   assert.deepEqual((await host('startup-sidebar', { hostId })).pinnedIds, []);
+  for (const [fake, cwd] of [[h.fake, h.root], [remote, root]] as const) for (let i = 1; i <= 50; i++) {
+    const id = 'newer-' + i;
+    fake.threads.set(id, fixtureThread(id, cwd, { updatedAt: 1_700_000_000 + i }));
+  }
+  const initial = await host('startup-sidebar', { hostId: 'local' });
+  assert.equal(initial.threads.length, 50);
+  assert.ok(initial.threads.every((row: { id: string }) => row.id !== threadId));
+  assert.deepEqual(initial.pinnedThreads.map((row: { id: string; title: string }) => [row.id, row.title]), [[threadId, 'Local chat']]);
+  assert.ok(initial.nextCursor, 'Pins must not consume the history cursor');
+  const second = await host('startup-sidebar', { hostId: 'local', cursor: initial.nextCursor });
+  assert.deepEqual(second.threads.map((row: { id: string }) => row.id), [threadId]);
+  assert.equal(second.pinnedThreads, undefined);
+  assert.equal((await host('startup-sidebar', { hostId })).pinnedThreads, undefined, 'The local pin must not supplement the SSH snapshot');
+  await host('set-thread-pinned', { hostId, threadId, pinned: true });
+  assert.equal((await host('startup-sidebar', { hostId })).pinnedThreads[0].title, 'SSH chat');
+  await host('set-thread-pinned', { hostId: 'local', threadId, pinned: false });
+  assert.equal((await host('startup-sidebar', { hostId: 'local' })).pinnedThreads, undefined);
 });
 
 test('explicit creation gives two same-name sections distinct native identities and deleting one preserves the other', async t => {

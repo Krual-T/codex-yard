@@ -19,6 +19,7 @@ export interface StartupSidebar {
   threads: StartupThread[];
   projects: StartupProject[];
   pinnedIds: string[];
+  pinnedThreads?: StartupThread[];
   selectedProjectId: string | null;
   locale: string;
   selectedProject?: StartupProjectSelection | null;
