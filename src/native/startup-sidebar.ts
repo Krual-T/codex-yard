@@ -13,7 +13,7 @@ export interface StartupThread {
 }
 export interface StartupProject { id: string; label: string; pinned?: true; appearance?: ProjectAppearance; threadOrder?: string[] }
 export interface SidebarProjectDetails { roots: string[]; count: number; active: number; partial: boolean }
-export interface StartupHost { hostId: string; displayName: string; autoConnect: boolean }
+export interface StartupHost { hostId: string; displayName: string; autoConnect: boolean; projects: StartupProject[] }
 export type StartupProjectSelection = { type: 'local'; projectId: string } | { type: 'unavailable' };
 export interface StartupSidebar {
   threads: StartupThread[];
@@ -127,20 +127,24 @@ export function sidebarThreadProject(globals: ObjectValue, hostId: string, proje
   };
 }
 
-/** Only the bounded metadata needed to choose a conversation leaves the host. */
-export function startupSidebar(threads: ObjectValue[], globals: ObjectValue, receipts: Record<string, ThreadReadState> = {},
-  hostId = 'local', hostPins?: string[], locale = 'zh-CN'): StartupSidebar {
-  const local = hostId === 'local';
-  const projectRoots = sidebarProjectRoots(globals, hostId);
+export function startupSidebarProjects(globals: ObjectValue, hostId: string, projectRoots = sidebarProjectRoots(globals, hostId)): StartupProject[] {
   const pinnedProjects = new Set(Array.isArray(globals['pinned-project-ids']) ? globals['pinned-project-ids'] : []);
   const appearances = record(globals['project-appearances']);
   const orders = record(globals['sidebar-project-thread-orders']);
-  const projects: StartupProject[] = projectRoots.map(({ id, label }) => {
+  return projectRoots.map(({ id, label }) => {
     const appearance = readProjectAppearance(appearances[id]);
     const order = record(orders[id]).threadIds;
     return { id, label, ...(pinnedProjects.has(id) ? { pinned: true } : {}), ...(appearance ? { appearance } : {}),
       ...(Array.isArray(order) ? { threadOrder: order.filter((id): id is string => typeof id === 'string') } : {}) };
   });
+}
+
+/** Only the bounded metadata needed to choose a conversation leaves the host. */
+export function startupSidebar(threads: ObjectValue[], globals: ObjectValue, receipts: Record<string, ThreadReadState> = {},
+  hostId = 'local', hostPins?: string[], locale = 'zh-CN'): StartupSidebar {
+  const local = hostId === 'local';
+  const projectRoots = sidebarProjectRoots(globals, hostId);
+  const projects = startupSidebarProjects(globals, hostId, projectRoots);
   const selected = record(globals['selected-project']);
   const projectFor = sidebarThreadProject(globals, hostId, projectRoots);
   return {

@@ -1,21 +1,23 @@
-import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, List, MailOpen, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, ChevronDown, List, MailOpen, Monitor, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectSection } from '../native/browser-sidebar-sections.ts';
+import type { StartupHost } from '../native/startup-sidebar.ts';
 import type { sidebarPreferences } from './sidebar-preferences.ts';
 import { ToolMenu, ToolMenuItem, ToolSubmenu } from './new-tab-tools.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 
-export function SidebarOptions({ preferences, change, create }: {
-  preferences: ReturnType<typeof sidebarPreferences>; change(key: string, value: unknown): void; create(): void;
+export function SidebarOptions({ kind, preferences, change, create }: {
+  kind: 'project' | 'connection' | 'chat';
+  preferences: ReturnType<typeof sidebarPreferences>; change(key: string, value: unknown): void; create?(): void;
 }) {
-  return <div className="yard-sidebar-toolbar"><span>Chats</span>
-    <ToolMenu label="Chat sidebar options" align="end" deferContent className="yard-source-project-actions"
-      triggerButton={<button type="button" aria-label="Chat sidebar options" title="Chat sidebar options"><WorkspaceIcon name="more" size={15} /></button>}>
+  const label = (kind === 'project' ? 'Project' : kind === 'connection' ? 'Connection' : 'Chat') + ' sidebar options';
+  return <ToolMenu label={label} align="end" deferContent className="yard-source-project-actions"
+      triggerButton={<button type="button" className="yard-sidebar-heading-action" aria-label={label} title={label}><SlidersHorizontal size={15} aria-hidden="true" /></button>}>
       <ToolSubmenu label="Organize sidebar" icon={<List size={15} />}>
         {([['project', 'By project'], ['connection', 'By connection'], ['list', 'In one list']] as const).map(([value, label]) =>
           <ToolMenuItem key={value} onSelect={() => change('sidebar-organize-mode-v1', value)}>{label}{preferences.organize === value && <Check size={14} />}</ToolMenuItem>)}
       </ToolSubmenu>
-      <ToolSubmenu label="Sort chats by" icon={<List size={15} />}>
+      {kind !== 'project' && <><ToolSubmenu label="Sort chats by" icon={<List size={15} />}>
         {([['updated_at', 'Last updated'], ['created_at', 'Created'], ['manual', 'Manual order']] as const).map(([value, label]) =>
           <ToolMenuItem key={value} onSelect={() => change('thread-sort-key', value)}>{label}{preferences.sort === value && <Check size={14} />}</ToolMenuItem>)}
       </ToolSubmenu>
@@ -23,10 +25,23 @@ export function SidebarOptions({ preferences, change, create }: {
       <ToolMenuItem onSelect={() => change('sidebar-keep-projects-in-recent-v1', !preferences.keepProjectsInRecents)}>
         Projects in Recents{preferences.keepProjectsInRecents && <Check size={14} />}
       </ToolMenuItem>
-      <div role="separator" />
-      <ToolMenuItem onSelect={create}><Plus size={15} />New section…</ToolMenuItem>
-    </ToolMenu>
-  </div>;
+      {create && <><div role="separator" />
+        <ToolMenuItem onSelect={create}><Plus size={15} />New section…</ToolMenuItem></>}</>}
+    </ToolMenu>;
+}
+
+export function AddProjectButton({ localReady, remotes, add }: {
+  localReady: boolean; remotes: readonly StartupHost[]; add(hostId: string): void;
+}) {
+  const label = 'Add new project';
+  const icon = <Plus size={16} aria-hidden="true" />;
+  const props = { type: 'button' as const, className: 'yard-sidebar-heading-action', title: label, 'aria-label': label };
+  if (!remotes.length) return <button {...props} disabled={!localReady} onClick={() => add('local')}>{icon}</button>;
+  return <ToolMenu label={label} deferContent className="yard-source-project-actions" triggerButton={<button {...props}>{icon}</button>}>
+    <ToolMenuItem disabled={!localReady} onSelect={() => add('local')}><Monitor size={15} aria-hidden="true" />Local</ToolMenuItem>
+    {remotes.map(({ hostId, displayName }) =>
+      <ToolMenuItem key={hostId} onSelect={() => add(hostId)}><Monitor size={15} aria-hidden="true" /><span dir="auto">{displayName}</span></ToolMenuItem>)}
+  </ToolMenu>;
 }
 
 export function SidebarSectionHeading({ section, open, activity, toggle, edit, remove, markRead, archive, reorder }: {
@@ -40,7 +55,7 @@ export function SidebarSectionHeading({ section, open, activity, toggle, edit, r
       {!open && activity && <span className="yard-source-sidebar-activity" aria-hidden="true">{activity}</span>}
     </button>
     <ToolMenu label={'Section actions for ' + section.name} deferContent className="yard-source-project-actions" align="end"
-      triggerButton={<button type="button" aria-label={'Section actions for ' + section.name} title="Section actions"><WorkspaceIcon name="more" size={14} /></button>}>
+      triggerButton={<button type="button" className="yard-sidebar-heading-action" aria-label={'Section actions for ' + section.name} title="Section actions"><WorkspaceIcon name="more" size={14} /></button>}>
       <ToolMenuItem onSelect={edit}><Pencil size={15} />Edit section</ToolMenuItem>
       <ToolMenuItem onSelect={() => reorder(-1)}><ArrowUp size={15} />Move up</ToolMenuItem>
       <ToolMenuItem onSelect={() => reorder(1)}><ArrowDown size={15} />Move down</ToolMenuItem>

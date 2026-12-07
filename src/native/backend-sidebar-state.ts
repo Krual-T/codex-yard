@@ -709,6 +709,25 @@ export function createBackendSidebarState(options: BackendSidebarOptions) {
       await saveClientValue('project-appearances', appearances);
     });
   }
+  async function addProject(hostId: string, name: string, path: string, key: string) {
+    await ensureHost(hostId);
+    return enqueue(hostId, async () => {
+      const idempotencyKey = 'yard-sidebar-project:' + key;
+      if (supportsHost(hostId)) {
+        await options.request(hostId, 'project/create', { name, roots: [{ path }], idempotencyKey }, true);
+        await refresh(hostId);
+      } else if (hostId === 'local') {
+        const projects = record(legacy['local-projects']);
+        if (Object.hasOwn(projects, idempotencyKey)) return;
+        await saveClientValue('local-projects', { ...projects, [idempotencyKey]: { name, rootPaths: [path] } });
+      } else {
+        const projects = Array.isArray(legacy['remote-projects']) ? legacy['remote-projects'] : [];
+        if (projects.some(project => record(project).id === idempotencyKey && record(project).hostId === hostId)) return;
+        await saveClientValue('remote-projects', [...projects, { id: idempotencyKey, hostId, label: name, remotePath: path }]);
+      }
+      projectOrderHosts.set(idempotencyKey, hostId);
+    });
+  }
   async function editProject(hostId: string, projectId: string, update: { name: string; roots?: string[] } | null) {
     await ensureHost(hostId);
     return enqueue(hostId, async () => {
@@ -926,7 +945,7 @@ export function createBackendSidebarState(options: BackendSidebarOptions) {
   }
   return { supportsHost, ensureHost, refreshHost, observeResponse, observeThreadList: (hostId: string, value: unknown) => observeResponse(hostId, 'thread/list', value),
     observeBackend, persistenceGlobals, snapshotForPersistence: persistenceGlobals, request, pins, sectionSnapshot, cachedSectionSnapshot, setSections,
-    getAssignment, setAssignment, restoreAssignment, resolveProjectId, setProjectMetadata, setProjectPinned, setProjectAppearance, editProject, setProjectOrder, projectThreadIds, ownsGlobal, setGlobal, forgetHost, stageClientAssignments,
+    getAssignment, setAssignment, restoreAssignment, resolveProjectId, setProjectMetadata, setProjectPinned, setProjectAppearance, addProject, editProject, setProjectOrder, projectThreadIds, ownsGlobal, setGlobal, forgetHost, stageClientAssignments,
     hostForThread: (threadId: string) => knownThreadHosts.get(threadId) ?? 'local',
     projects: (hostId = 'local') => state(hostId).projects.map(project => ({ ...project })),
     async flush() { await Promise.all([...hosts.values()].map(host => host.pending.catch(() => {}))); },

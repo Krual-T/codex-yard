@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { createNativeWorkbench } from '../src/native/server.ts';
+import { PINNED_SECTION_ID } from '../src/native/backend-sidebar-state.ts';
 import { parseWorkspaceThreadRoute, workspaceThreadRoute } from '../src/native/history-startup.ts';
 import { record } from '../src/native/protocol.ts';
 import { composerInput } from '../src/workspace/composer-input.ts';
@@ -16,13 +17,15 @@ import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/
 
 const root = await mkdtemp('/tmp/yard-source-ssh-');
 const localDir = join(root, 'local'), remoteDir = join(root, 'remote'), dataDir = join(root, 'data');
-await Promise.all([localDir, remoteDir, dataDir].map(path => mkdir(path)));
+const newLocalDir = join(root, 'new-local-project');
+await Promise.all([localDir, remoteDir, dataDir, newLocalDir].map(path => mkdir(path)));
 const local = await createFakeCodex(localDir), remote = await createFakeCodex(remoteDir);
 const threadId = '00000000-0000-4000-8000-000000000001';
 const hostId = 'remote-ssh-discovered:source-fixture';
 const host = { hostId, displayName: 'SSH fixture', sshAlias: 'fixture', sshHost: 'fixture.invalid', sshPort: null, identity: null };
 const offline = { ...host, hostId: 'remote-ssh-discovered:offline-fixture', displayName: 'Offline fixture', sshAlias: 'offline-fixture' };
 const project = { id: 'ssh-fixture-project', hostId, label: 'SSH fixture project', remotePath: remoteDir };
+const offlineProject = { ...project, id: 'offline-fixture-project', hostId: offline.hostId, label: 'Offline fixture project' };
 const remoteRoute = workspaceThreadRoute(hostId, threadId);
 const text = 'Test attachment on the selected host.\n';
 const childId = 'same-saved-side-chat';
@@ -34,6 +37,7 @@ let allowRemote!: () => void;
 const remoteGate = new Promise<void>(resolve => { allowRemote = resolve; });
 let app: Awaited<ReturnType<typeof createNativeWorkbench>> | undefined;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+let offlineAttempts = 0;
 
 async function verify() {
   await writeFile(join(dataDir, 'native-state.json'), JSON.stringify({ globals: {
@@ -76,13 +80,14 @@ async function verify() {
     peer.handlers.set('fs/getMetadata', async p => {
       const path = String(p.path);
       const allowed = [cwd, ...(peer === local ? [join(dataDir, 'uploads')] : [])];
-      assert.ok(allowed.some(directory => path === directory || path.startsWith(directory + '/')), 'file metadata stays on its originating host');
+      const fixtureFolder = peer === local && [root, newLocalDir, remoteDir, dataDir].includes(path);
+      assert.ok(fixtureFolder || allowed.some(directory => path === directory || path.startsWith(directory + '/')), 'file metadata stays on its originating host');
       const info = await stat(path);
       return { isFile: info.isFile(), isDirectory: info.isDirectory(), isSymlink: false, modifiedAtMs: info.mtimeMs };
     });
     peer.handlers.set('fs/readDirectory', async p => {
       const path = String(p.path);
-      assert.ok(path === cwd || path.startsWith(cwd + '/'));
+      assert.ok(path === cwd || path.startsWith(cwd + '/') || peer === local && (path === root || path === newLocalDir));
       const entries = await readdir(path, { withFileTypes: true });
       return { entries: entries.map(entry => ({ fileName: entry.name, isDirectory: entry.isDirectory() })) };
     });
@@ -93,6 +98,11 @@ async function verify() {
     peer.handlers.set('plugin/installed', () => ({ marketplaces: [{ plugins: [{ id: name.toLowerCase() + '@fixture',
       name: name + ' fixture plugin', installed: true, enabled: true }] }] }));
   }
+  const pinnedId = '00000000-0000-4000-8000-000000000002';
+  local.threads.set(pinnedId, fixtureThread(pinnedId, localDir, {
+    name: 'Pinned conversation', section: local.sections.get(PINNED_SECTION_ID),
+  }));
+  local.sectionMembers.set(PINNED_SECTION_ID, [pinnedId]);
   function fixturePath(value: unknown, directory = join(remoteDir, 'attachments')) {
     assert.equal(typeof value, 'string');
     const path = String(value), name = relative(directory, path);
@@ -107,10 +117,14 @@ async function verify() {
     return {};
   });
   app = await createNativeWorkbench({ port: 0, sourceWorkspace: true, dataDir, workspace: root,
-    codexHome: localDir, socketPath: local.socketPath, hostCatalog: { hosts: [host, offline], projects: [project], assignments: {} },
-    sshStream: (target, paths) => { assert.equal(target.hostId, hostId); paths?.({ homeDirectory: remoteDir, codexHome: remoteDir }); return createConnection(remote.socketPath); },
+    codexHome: localDir, socketPath: local.socketPath, hostCatalog: { hosts: [host, offline], projects: [project, offlineProject], assignments: {} },
+    sshStream: (target, paths) => {
+      if (target.hostId === offline.hostId) { offlineAttempts++; throw new Error('Fixture is offline'); }
+      assert.equal(target.hostId, hostId); paths?.({ homeDirectory: remoteDir, codexHome: remoteDir }); return createConnection(remote.socketPath);
+    },
     remoteFileCommand: async (target, command, maxBytes, signal) => {
       assert.equal(target.hostId, hostId);
+      if (command === 'printf %s "$HOME"') return Buffer.from(remoteDir);
       assert.ok(command.includes(remoteDir) && /^(stat -L |realpath -ze |test -f )/.test(command), 'only the fixture remote file store is inspected');
       return (await promisify(execFile)('/bin/sh', ['-c', command], { encoding: 'buffer', maxBuffer: maxBytes + 1, signal })).stdout;
     },
@@ -133,7 +147,9 @@ async function verify() {
   await localRow.waitFor();
   await editor.waitFor();
   await page.getByText('Local history on its own host', { exact: true }).waitFor();
-  await sidebar.getByRole('button', { name: 'Connecting to ' + host.displayName, exact: true }).waitFor();
+  const onlineProjectRow = projects.getByRole('button', { name: project.label, exact: true });
+  await onlineProjectRow.locator('[data-state="connecting"]').waitFor();
+  assert.ok(await onlineProjectRow.isDisabled());
   assert.equal(await remoteRow.count(), 0);
   report.localWorkspaceMs = await page.evaluate(() => new Promise<number>(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now())))));
@@ -142,7 +158,7 @@ async function verify() {
   await editor.fill('local draft kept');
   report.checks.push('Local editor, history and sidebar work while remote initialization is held');
   allowRemote();
-  await sidebar.getByRole('button', { name: project.label, exact: true }).waitFor();
+  await onlineProjectRow.locator('[data-state="connected"]').waitFor();
   await remoteRow.waitFor();
   const heading = (name: string) => sidebar.locator('[data-app-action-sidebar-section-heading="' + name + '"]');
   const remoteRecent = heading('Recents').getByRole('button', { name: 'Remote thread', exact: true });
@@ -153,10 +169,57 @@ async function verify() {
   assert.equal(await sidebar.locator('[data-source-sidebar-host="' + hostId + '"]').count(), 0);
   assert.equal(await localRow.getAttribute('aria-current'), 'page');
   assert.equal(await remoteRecent.getAttribute('aria-current'), null);
-  await sidebar.getByRole('button', { name: 'Connect to ' + offline.displayName, exact: true }).waitFor();
+  const offlineProjectRow = projects.getByRole('button', { name: offlineProject.label, exact: true });
+  await offlineProjectRow.locator('[data-state="offline"]').waitFor();
+  assert.equal(offlineAttempts, 0, 'Showing registered projects does not connect to their offline devices');
+  assert.equal(await onlineProjectRow.locator('.yard-sidebar-remote-label').textContent(), host.displayName);
+  assert.equal(await remoteRecent.locator('.yard-sidebar-remote-icon').getAttribute('title'), host.displayName);
+  assert.equal(await localRow.locator('.yard-sidebar-remote-icon').count(), 0);
+  assert.equal(await sidebar.getByText('Chats', { exact: true }).count(), 0);
+  assert.deepEqual(await sidebar.locator('nav > section').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-app-action-sidebar-section-heading'))),
+    ['Pinned', 'Projects', 'Recents']);
+  const projectHeading = projects.locator('h2');
+  const pinnedHeading = heading('Pinned').getByRole('button', { name: 'Pinned', exact: true });
+  const pinnedRow = heading('Pinned').getByRole('button', { name: 'Pinned conversation', exact: true });
+  const projectGroup = projects.getByRole('button', { name: 'Projects', exact: true });
+  await pinnedRow.waitFor();
+  await pinnedHeading.click();
+  await projectGroup.click();
+  await pinnedRow.waitFor({ state: 'detached' });
+  await remoteRow.waitFor({ state: 'detached' });
+  assert.equal(await pinnedHeading.getAttribute('aria-expanded'), 'false');
+  assert.equal(await projectGroup.getAttribute('aria-expanded'), 'false');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('native-atoms') ?? '{}')['sidebar-collapsed-sections-v1']?.pinned === true);
+  await projectHeading.hover();
+  await sidebar.screenshot({ path: join(output, 'sidebar-collapsed.png') });
+  await pinnedHeading.click();
+  await projectGroup.click();
+  await remoteRow.waitFor();
+  await page.mouse.move(600, 150);
   await sidebar.screenshot({ path: join(output, 'sidebar-by-project.png') });
+  report.checks.push('No Chats wrapper; Pinned and Projects persist collapse; project controls, remote origins and online/offline dots appear on the correct rows');
+  const addProjectButton = projectHeading.getByRole('button', { name: 'Add new project', exact: true });
+  async function addProject(device: string, folder: string) {
+    await addProjectButton.click();
+    await page.getByRole('menuitem', { name: device, exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Add project', exact: true });
+    await picker.getByRole('button', { name: folder, exact: true }).click();
+    await picker.getByRole('button', { name: 'Add project', exact: true }).click();
+    await picker.waitFor({ state: 'detached' });
+    await projects.getByRole('button', { name: folder, exact: true }).waitFor();
+  }
+  await addProject('Local', 'new-local-project');
+  assert.deepEqual(local.calls('project/create').at(-1)?.params.roots, [{ path: newLocalDir }]);
+  await addProject(host.displayName, 'nested');
+  assert.deepEqual(remote.calls('project/create').at(-1)?.params.roots, [{ path: join(remoteDir, 'nested') }]);
+  report.checks.push('Add new project browses the selected local or SSH filesystem and adds only to the selected host');
+  await offlineProjectRow.click();
+  await local.waitFor(() => offlineAttempts > 0, 5_000);
+  await offlineProjectRow.locator('[data-state="offline"]').waitFor();
+  assert.equal(offlineAttempts, 1);
+  report.checks.push('An offline project remains listed and requests a reconnect on the owning device');
   async function organize(value: string) {
-    await sidebar.getByRole('button', { name: 'Chat sidebar options', exact: true }).click();
+    await sidebar.getByRole('button', { name: /^(Project|Connection|Chat) sidebar options$/ }).first().click();
     await page.getByRole('menuitem', { name: 'Organize sidebar', exact: true }).click();
     await page.getByRole('menuitem', { name: value, exact: true }).click();
   }
@@ -169,7 +232,7 @@ async function verify() {
   const offlineGroup = heading('Connections').locator('[data-source-sidebar-host="' + offline.hostId + '"]');
   const deviceButton = connectedGroup.getByRole('button', { name: host.displayName, exact: true });
   await connectedGroup.getByRole('button', { name: 'Remote thread', exact: true }).waitFor();
-  await offlineGroup.getByRole('button', { name: 'Connect', exact: true }).waitFor();
+  await offlineGroup.getByRole('button', { name: 'Try again', exact: true }).waitFor();
   await deviceButton.click();
   assert.equal(await deviceButton.getAttribute('aria-expanded'), 'false');
   assert.equal(await connectedGroup.getByRole('button', { name: 'Remote thread', exact: true }).count(), 0);

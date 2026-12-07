@@ -1,4 +1,4 @@
-import { AlertCircle, Archive, Pin, PinOff } from 'lucide-react';
+import { AlertCircle, Archive, Globe, Pin, PinOff } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
 import type { StartupThread } from '../native/startup-sidebar.ts';
 import { ThreadNameEditor } from './thread-title.tsx';
@@ -80,6 +80,9 @@ export function SidebarThreadRow({ thread, hostId, hostLabel, projectLabel, sele
             : thread.unread ? <span className="yard-source-unread" aria-label="Unread" /> : null}
           {needsInput && running && <span className="yard-source-pinned-spinner text-text/70" role="status" aria-label="Working">
             <WorkspaceIcon name="runningSpinner" className="motion-safe:animate-spin" /></span>}
+          {!inProject && hostId !== 'local' && <span className="yard-sidebar-remote-icon" title={hostLabel}>
+            <Globe size={12} aria-hidden="true" />
+          </span>}
         </span>
       </button>
       <div className="yard-source-thread-quick" data-menu-open={menuOpen || undefined}>

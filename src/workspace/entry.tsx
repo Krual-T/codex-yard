@@ -168,8 +168,10 @@ function App() {
     const revision = (revisions.get(hostId) ?? 0) + 1;
     revisions.set(hostId, revision);
     sidebarCursors.current.delete(hostId);
-    if (hostId !== 'local') setSnapshots(previous => previous.get(hostId)?.data ? previous
-      : new Map(previous).set(hostId, { pending: true }));
+    if (hostId !== 'local') setSnapshots(previous => {
+      const snapshot = previous.get(hostId);
+      return snapshot?.data && !snapshot.disconnected ? previous : new Map(previous).set(hostId, { ...snapshot, pending: true });
+    });
     try {
       const changed = sidebarChangedThreads.current.get(hostId);
       let next = await sidebar(hostId);
@@ -236,7 +238,7 @@ function App() {
     } catch (error) {
       if (revisions.get(hostId) !== revision) return;
       if (hostId === 'local') setSidebarError('Chats may be out of date. Retrying…');
-      else setSnapshots(previous => revisions.get(hostId) !== revision ? previous : new Map(previous).set(hostId, { data: previous.get(hostId)?.data,
+      else setSnapshots(previous => revisions.get(hostId) !== revision ? previous : new Map(previous).set(hostId, { data: previous.get(hostId)?.data, disconnected: true,
         error: error instanceof Error ? error.message : String(error) }));
       throw error;
     }
@@ -290,7 +292,7 @@ function App() {
       if (disconnected) {
         if (hosts.includes('local')) setSidebarError('Connection lost. Chat statuses may be out of date.');
         setSnapshots(previous => new Map([...previous].map(([id, snapshot]) => hosts.includes(id)
-          ? [id, { ...snapshot, error: 'Connection lost. Chat statuses may be out of date.' }] : [id, snapshot])));
+          ? [id, { ...snapshot, pending: false, disconnected: true, error: 'Connection lost. Chat statuses may be out of date.' }] : [id, snapshot])));
         return;
       }
       for (const id of hosts) pending.add(id);

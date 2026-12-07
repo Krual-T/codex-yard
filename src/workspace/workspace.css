@@ -154,7 +154,7 @@ input.yard-source-chat-title { border: 1px solid var(--color-ring, var(--color-b
 .yard-source-project-row:focus-visible { outline: 2px solid var(--color-ring, currentColor); outline-offset: -2px; }
 .yard-source-project-group { position: relative; }
 .yard-source-project-group + .yard-source-thread-group { margin-block-start: 1px; }
-.yard-source-project-group:is(:hover, :has(:focus-visible), [data-card-open], :has([role="menu"]:popover-open)) .yard-source-project-row {
+.yard-source-project-group:has(.yard-source-project-quick):is(:hover, :has(:focus-visible), [data-card-open], :has([role="menu"]:popover-open)) .yard-source-project-row {
   padding-inline-end: 66px; background: var(--color-background-primary-ghost-hover);
 }
 .yard-source-project-quick { position: absolute; inset-inline-end: 6px; inset-block-start: 3px; display: flex; align-items: center; gap: 4px; color: var(--color-text-tertiary); }

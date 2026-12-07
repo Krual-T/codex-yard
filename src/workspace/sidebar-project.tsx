@@ -1,4 +1,4 @@
-import { Archive, ArrowDown, ArrowUp, Check, Folder, List, MessageCircle, Pin, PinOff } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, Folder, Globe, List, MessageCircle, Pin, PinOff } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProjectSection, ProjectSectionDestination } from '../native/browser-sidebar-sections.ts';
 import type { SidebarProjectDetails, StartupProject } from '../native/startup-sidebar.ts';
@@ -12,8 +12,9 @@ const ProjectSettings = lazy(() => import('./project-settings.tsx'));
 const ProjectMenuDialog = lazy(() => import('./project-menu-dialog.tsx'));
 type ProjectDialog = 'edit' | 'remove' | 'section' | 'files' | 'archive';
 
-export function SidebarProjectRow({ project, hostId, expanded, selected, activity, toggle, start, update, sections, setSections, onArchived, reorder }: {
+export function SidebarProjectRow({ project, hostId, connection, expanded, selected, activity, toggle, start, update, sections, setSections, onArchived, reorder }: {
   project: StartupProject; hostId: string; expanded: boolean; selected: boolean;
+  connection?: { label: string; state: 'connected' | 'connecting' | 'offline'; error?: string; connect(): void };
   activity?: string;
   toggle(): void; start?: () => void; update(action: ProjectAction): Promise<void>;
   sections: ProjectSection[]; setSections(next: ProjectSection[]): void;
@@ -30,6 +31,8 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const restore = useRef<HTMLElement | null>(null);
   const detailsId = useId();
+  const offline = connection?.state === 'offline', connecting = connection?.state === 'connecting';
+  const canOpen = !offline && !connecting;
   const clear = () => clearTimeout(timer.current);
   function dismiss() { clear(); setCard(undefined); }
   function leave() {
@@ -39,7 +42,7 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
   useEffect(() => () => clearTimeout(timer.current), []);
   useLayoutEffect(() => {
     const element = panel.current, anchor = row.current;
-    if (!card || !element || !anchor) return;
+    if (!canOpen || !card || !element || !anchor) return;
     element.showPopover();
     const position = () => {
       const { left, right, top, bottom } = anchor.getBoundingClientRect();
@@ -79,7 +82,7 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
       window.removeEventListener('resize', position);
       if (element.matches(':popover-open')) element.hidePopover();
     };
-  }, [card]);
+  }, [canOpen, card]);
   function openSettings(mode: ProjectDialog, trigger?: HTMLElement) {
     restore.current = trigger ?? row.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? toggleButton.current;
     dismiss();
@@ -110,26 +113,36 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
   }
   const pinLabel = project.pinned ? 'Unpin' : 'Pin';
   const PinIcon = project.pinned ? PinOff : Pin;
+  const connectionLabel = connection && connection.label + ' · ' + connection.state;
+  const description = [connectionLabel, activity && 'Loaded chats: ' + activity].filter(Boolean).join('. ');
   return <>
     <div ref={row} className="yard-source-project-group" data-app-action-sidebar-project-row=""
       data-app-action-sidebar-project-id={project.id} data-app-action-sidebar-project-label={project.label}
       data-card-open={card !== undefined || undefined}
       onPointerEnter={event => {
-        if (event.pointerType === 'touch' || row.current?.querySelector('[role="menu"]:popover-open') || editing) return;
+        if (!canOpen || event.pointerType === 'touch' || row.current?.querySelector('[role="menu"]:popover-open') || editing) return;
         clear();
         timer.current = setTimeout(() => setCard(open => open ?? 'pointer'), 350);
       }} onPointerLeave={leave}>
       <button ref={toggleButton} type="button" className="yard-source-action yard-source-project-row sidebar-item hover:bg-primary-ghost-hover"
-        aria-label={project.label} aria-description={activity ? 'Loaded chats: ' + activity : undefined}
-        aria-expanded={expanded} aria-current={selected ? 'true' : undefined}
-        aria-controls={card ? detailsId : undefined} aria-keyshortcuts="ArrowRight"
-        onClick={() => { dismiss(); toggle(); }} onKeyDown={event => {
-          if (event.key === 'ArrowRight') { event.preventDefault(); clear(); setCard('keyboard'); }
+        aria-label={project.label} aria-description={description || undefined}
+        aria-expanded={canOpen ? expanded : undefined} aria-current={selected ? 'true' : undefined}
+        aria-controls={canOpen && card ? detailsId : undefined} aria-keyshortcuts={canOpen ? 'ArrowRight' : undefined}
+        disabled={connecting} title={offline ? 'Connect to ' + connection.label + (connection.error ? ': ' + connection.error : '') : connectionLabel}
+        onClick={() => { dismiss(); if (offline) connection.connect(); else toggle(); }} onKeyDown={event => {
+          if (canOpen && event.key === 'ArrowRight') { event.preventDefault(); clear(); setCard('keyboard'); }
         }}>
-        <ProjectMarker appearance={project.appearance} /><span dir="auto" className="yard-source-project-label">{project.label}</span>
+        {connection ? <span className="yard-sidebar-remote-mark">
+          <ProjectMarker appearance={project.appearance} /><Globe className="yard-sidebar-remote-icon" size={9} aria-hidden="true" />
+        </span> : <ProjectMarker appearance={project.appearance} />}
+        <span dir="auto" className="yard-source-project-label">{project.label}</span>
         {activity && <span className="yard-source-sidebar-activity" title={'Loaded chats: ' + activity} aria-hidden="true">{activity}</span>}
+        {connection && <>
+          <span dir="auto" className="yard-sidebar-remote-label" aria-hidden="true">{connection.label}</span>
+          <span className="yard-sidebar-remote-status" data-state={connection.state} aria-hidden="true" />
+        </>}
       </button>
-      <div className="yard-source-project-quick">
+      {canOpen && <div className="yard-source-project-quick">
         <ToolMenu align="start" className="yard-source-project-actions" label={project.label} deferContent
           triggerButton={<button type="button" title="Project actions" aria-label={'Project actions for ' + project.label}
             onClick={dismiss}><WorkspaceIcon name="more" size={14} /></button>}>
@@ -156,8 +169,8 @@ export function SidebarProjectRow({ project, hostId, expanded, selected, activit
         </ToolMenu>
         {start && <button type="button" title="New chat" aria-label={'Start new chat in ' + project.label}
           onClick={() => { dismiss(); start(); }}><WorkspaceIcon name="edit" size={15} /></button>}
-      </div>
-      {card && <ProjectCard id={detailsId} reference={panel} project={project} hostId={hostId}
+      </div>}
+      {canOpen && card && <ProjectCard id={detailsId} reference={panel} project={project} hostId={hostId}
         enter={clear} leave={leave} edit={() => openSettings('edit', toggleButton.current ?? undefined)} pin={() => void pin()}
         changeMarker={appearance => update({ operation: 'appearance', appearance })} pending={pending} error={error} />}
     </div>

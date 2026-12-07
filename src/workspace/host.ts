@@ -31,7 +31,7 @@ type WorkspaceWindow = Window & {
     parentPath: string | null; entries: WorkspaceEntry[];
   }>;
   workbenchSelectLocalProject(projectId?: string): Promise<{ success: boolean }>;
-  workbenchSidebarProject(hostId: string, projectId: string, fields: Record<string, unknown>): Promise<unknown>;
+  workbenchSidebarProject(hostId: string, projectId: string | undefined, fields: Record<string, unknown>): Promise<unknown>;
   workbenchFollowUpMode(value?: FollowUpMode): Promise<{ value?: unknown }>;
   workbenchProjectSections: SidebarSectionsBridge;
   workbenchBrowseProjectFolders(hostId: string, directoryPath?: string): Promise<{
@@ -92,6 +92,8 @@ export const readProjectFolders = (hostId: string, id: string) =>
 export const archiveProjectTargets = (hostId: string, id: string) =>
   host.workbenchSidebarProject(hostId, id, { operation: 'archive-targets' }) as Promise<string[]>;
 export const browseProjectFolders = (hostId: string, path?: string) => host.workbenchBrowseProjectFolders(hostId, path);
+export const addSidebarProject = (hostId: string, path: string, key: string) =>
+  host.workbenchSidebarProject(hostId, undefined, { operation: 'create', path, key });
 export type ProjectAction = { operation: 'pin'; pinned: boolean } | { operation: 'edit'; name: string; roots?: string[] }
   | { operation: 'appearance'; appearance: ProjectAppearance | null } | { operation: 'remove' };
 export const updateSidebarProject = (hostId: string, id: string, action: ProjectAction) =>
