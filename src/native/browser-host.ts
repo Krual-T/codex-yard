@@ -359,7 +359,7 @@ Object.assign(window, {
   workbenchSelectLocalProject: (projectId?: string) => requestHost('set-global-state', {
     key: 'selected-project', value: projectId ? { type: 'local', projectId } : null,
   }),
-  workbenchSidebarProject: (hostId: string, projectId: string, fields: Record<string, unknown>) =>
+  workbenchSidebarProject: (hostId: string, projectId: string | undefined, fields: Record<string, unknown>) =>
     requestHost('source-sidebar-project', { ...fields, hostId, projectId }),
   workbenchFollowUpMode: (value?: 'queue' | 'steer') => requestHost(value ? 'set-setting' : 'get-setting', { key: 'followUpQueueMode', value }),
   workbenchProjectSections: {

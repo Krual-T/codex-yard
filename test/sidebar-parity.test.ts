@@ -53,6 +53,8 @@ test('sidebar preferences use native keys and manual reordering preserves unload
   assert.deepEqual(sortSidebarThreads(threads, 'created_at').map(thread => thread.id), ['b', 'c', 'a']);
   assert.deepEqual(sortSidebarThreads(threads, 'updated_at').map(thread => thread.id), ['a', 'b', 'c']);
   assert.deepEqual(sortSidebarThreads(threads, 'manual', [chatItemKey('c'), chatItemKey('a')]).map(thread => thread.id), ['c', 'a', 'b']);
+  const hosted = [{ ...threads[0]!, hostId: 'local' }, { ...threads[0]!, hostId: 'remote:fixture' }];
+  assert.deepEqual(sortSidebarThreads(hosted, 'manual', [chatItemKey(hosted[1]!.id, hosted[1]!.hostId), chatItemKey(hosted[0]!.id)]), [hosted[1], hosted[0]]);
   assert.deepEqual(reorderSidebarItems(['a', 'unloaded', 'b', 'c'], ['a', 'b', 'c'], 'c', 'a'), ['c', 'unloaded', 'a', 'b']);
 });
 

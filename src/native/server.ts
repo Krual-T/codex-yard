@@ -71,7 +71,7 @@ import { adaptNewTabModule } from './new-tab-renderer.ts';
 import { adaptConversationHistory } from './conversation-history-renderer.ts';
 import { adaptStartupModule } from './startup-renderer.ts';
 import { adaptMessageSubmission } from './message-submission-renderer.ts';
-import { sidebarProjectRoots, sidebarThreadProject, startupProjectSelection, startupSidebar } from './startup-sidebar.ts';
+import { sidebarProjectRoots, sidebarThreadProject, startupProjectSelection, startupSidebar, startupSidebarProjects } from './startup-sidebar.ts';
 import type { SidebarProjectDetails } from './startup-sidebar.ts';
 import { readProjectAppearance } from './project-appearance.ts';
 import { adaptThreadReadState } from './thread-read-state-renderer.ts';
@@ -1161,10 +1161,24 @@ export async function createNativeWorkbench(options: Options = {}) {
       }
       case 'source-workspace-hosts': {
         if (!options.sourceWorkspace) throw new Error('The source workspace is disabled.');
-        return remoteProfiles().map(({ hostId, displayName, autoConnect }) => ({ hostId, displayName, autoConnect }));
+        return remoteProfiles().map(({ hostId, displayName, autoConnect }) => ({
+          hostId, displayName, autoConnect, projects: startupSidebarProjects(globals, hostId),
+        }));
       }
       case 'source-sidebar-project': {
-        if (!options.sourceWorkspace || typeof params.projectId !== 'string') throw new Error('Invalid workspace project.');
+        if (!options.sourceWorkspace) throw new Error('Invalid workspace project.');
+        if (params.operation === 'create') {
+          const { path, key } = params;
+          if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') ||
+              typeof key !== 'string' || !/^[a-f\d-]{36}$/.test(key)) throw new Error('Select a valid project folder.');
+          if (hostId !== 'local') await connectedFor(client, connections, hostId);
+          const root = resolve(path);
+          const metadata = record(await files.fetch('workspace-files', { hostId, path: root, operation: 'getMetadata' }));
+          if (metadata.kind !== 'directory') throw new Error('The selected folder is unavailable.');
+          await sidebar.addProject(hostId, basename(root) || root, root, key);
+          return { success: true };
+        }
+        if (typeof params.projectId !== 'string') throw new Error('Invalid workspace project.');
         const connection = hostId === 'local' ? control : await connectedFor(client, connections, hostId);
         await sidebar.ensureHost(hostId);
         const project = sidebarProjectRoots(globals, hostId).find(project => project.id === params.projectId);

@@ -2,7 +2,7 @@ import { ArrowUp, ChevronRight, Folder, FolderPlus } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { StartupProject } from '../native/startup-sidebar.ts';
-import { browseProjectFolders, readProjectFolders, type ProjectAction } from './host.ts';
+import { addSidebarProject, browseProjectFolders, readProjectFolders, type ProjectAction } from './host.ts';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { ProjectMarkerPicker } from './project-marker-picker.tsx';
 
@@ -109,8 +109,37 @@ export default function ProjectSettings({ mode, project, hostId, apply, close }:
   </dialog>, document.body);
 }
 
-function FolderPicker({ hostId, root, selected, cancel, choose }: {
+export function AddSidebarProject({ hostId, close, added }: { hostId: string; close(): void; added(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const [pending, setPending] = useState(false);
+  const [fault, setFault] = useState<string>();
+  const attempts = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  async function choose(path: string) {
+    if (pending) return;
+    const key = attempts.current.get(path) ?? crypto.randomUUID();
+    attempts.current.set(path, key);
+    setPending(true); setFault(undefined);
+    try { await addSidebarProject(hostId, path, key); }
+    catch (error) { setFault(errorText(error)); setPending(false); return; }
+    added(); close();
+  }
+  return createPortal(<dialog ref={dialog} aria-labelledby={title} className="yard-source-project-edit bg-surface-elevated-secondary/90 backdrop-blur-xl"
+    onCancel={event => { event.preventDefault(); if (!pending) close(); }}>
+    <h2 id={title}>Add project</h2>
+    <FolderPicker hostId={hostId} selected={[]} busy={pending} faultText={fault} acceptLabel="Add project"
+      cancel={close} choose={path => void choose(path)} />
+  </dialog>, document.body);
+}
+
+function FolderPicker({ hostId, root, selected, cancel, choose, busy, faultText, acceptLabel = 'Add folder' }: {
   hostId: string; root?: string; selected: string[]; cancel(): void; choose(path: string): void;
+  busy?: boolean; faultText?: string; acceptLabel?: string;
 }) {
   const [target, setTarget] = useState(root);
   const [listed, setListed] = useState<Awaited<ReturnType<typeof browseProjectFolders>>>();
@@ -130,19 +159,20 @@ function FolderPicker({ hostId, root, selected, cancel, choose }: {
   }
   return <>
     <div className="yard-source-folder-path">
-      <button type="button" title="Parent folder" aria-label="Parent folder" disabled={!listed?.parentPath}
+      <button type="button" title="Parent folder" aria-label="Parent folder" disabled={busy || !listed?.parentPath}
         onClick={() => listed?.parentPath && browse(listed.parentPath)}><ArrowUp size={16} aria-hidden="true" /></button>
       <span dir="auto">{listed?.directoryPath ?? target ?? ''}</span>
     </div>
     <div className="yard-source-project-folders yard-source-folder-options">
-      {listed ? listed.entries.length ? listed.entries.map(entry => <button type="button" key={entry.path} onClick={() => browse(entry.path)}>
+      {listed ? listed.entries.length ? listed.entries.map(entry => <button type="button" key={entry.path} disabled={busy} onClick={() => browse(entry.path)}>
         <Folder size={16} aria-hidden="true" /><span dir="auto">{entry.name}</span><ChevronRight size={14} aria-hidden="true" />
       </button>) : <p>No subfolders</p> : fault ? <>
         <p role="alert">{fault}</p><button type="button" onClick={() => { setFault(undefined); setAttempt(value => value + 1); }}>Retry</button>
       </> : <p role="status">Loading folders…</p>}
     </div>
-    <footer><button type="button" onClick={cancel}>Cancel</button>
-      <button type="button" className="yard-source-project-save" disabled={!listed || selected.includes(listed.directoryPath)}
-        onClick={() => listed && choose(listed.directoryPath)}>Add folder</button></footer>
+    {faultText && <p role="alert">{faultText}</p>}
+    <footer><button type="button" disabled={busy} onClick={cancel}>Cancel</button>
+      <button type="button" className="yard-source-project-save" disabled={busy || !listed || selected.includes(listed.directoryPath)}
+        onClick={() => listed && choose(listed.directoryPath)}>{busy ? 'Adding…' : acceptLabel}</button></footer>
   </>;
 }
