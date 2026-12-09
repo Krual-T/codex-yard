@@ -131,7 +131,7 @@ try {
     assert.equal(image.status(), 200);
     if (href.endsWith('.svg')) {
       assert.equal(image.headers()['content-type'], 'image/svg+xml');
-      assert.match(await image.text(), /<title>Codex Yard<\/title>/);
+      assert.match(await image.text(), /<title>Agent Yard<\/title>/);
     } else {
       assert.equal(image.headers()['content-type'], 'image/png');
       assert.deepEqual([...await image.body()].slice(0, 8), [137, 80, 78, 71, 13, 10, 26, 10]);
@@ -149,7 +149,7 @@ try {
   assert.equal(JSON.parse(manifest.data!).display, 'standalone');
   results.manifest = manifest;
   await cdp.detach();
-  phase('Startup motion, Codex Yard branding and browser manifest passed');
+  phase('Startup motion, Agent Yard branding and browser manifest passed');
 
   await page.waitForFunction(() => !document.querySelector('[data-codex-intelligence-trigger][aria-busy="true"]'), undefined, { timeout: 120000 });
   const uiCompleted = waitForCompletion('UI turn', 180000);

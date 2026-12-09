@@ -1,23 +1,19 @@
 import { ChevronDown, ChevronRight, GalleryVerticalEnd, LayoutGrid, Table2 } from 'lucide-react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import { outputTypes, type OutputFile, type OutputType } from './output-types.ts';
-import { useConversationAssets } from './use-conversation-assets.ts';
-import type { TurnStream } from './turn-stream.ts';
+import type { ConversationAssetsSnapshot } from './conversation-assets.ts';
+import { SummaryScanProgress } from './summary-section.tsx';
 import { FileTypeIcon } from './file-type-icon.tsx';
 import { useFileContextMenu } from './file-context-menu.tsx';
 import './conversation-assets.css';
 
-export function Outputs({ create, choose, reveal, cwd, turns, hostId, threadId, stream }: {
+export function Outputs({ create, choose, reveal, hostId, assets }: {
   create(type: OutputType): void;
   choose(file: OutputFile): void;
   reveal(file: OutputFile): void;
-  cwd?: string;
-  turns?: TurnSummary[];
   hostId: string;
-  threadId: string;
-  stream?: TurnStream;
+  assets: ConversationAssetsSnapshot & { retry(): void };
 }) {
   const menuId = useId();
   const fileMenu = useFileContextMenu();
@@ -29,7 +25,7 @@ export function Outputs({ create, choose, reveal, cwd, turns, hostId, threadId, 
   const [opening, setOpening] = useState<{ keyboard: boolean } | null>(null);
   const open = opening !== null;
   const [limit, setLimit] = useState(5);
-  const { files, loading, error, scannedTurns, totalTurns, retry } = useConversationAssets(turns, stream, { hostId, threadId, cwd });
+  const { files, loading, initialLoading, error, retry } = assets;
   useLayoutEffect(() => {
     if (!opening || !menu.current) return;
     const focus = (opening.keyboard && menu.current.querySelector('button')) || menu.current;
@@ -50,6 +46,7 @@ export function Outputs({ create, choose, reveal, cwd, turns, hostId, threadId, 
         onClick={() => setExpanded(value => !value)}><span>Outputs</span>
         {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
       </button>
+      {initialLoading && <SummaryScanProgress label="Loading outputs" {...assets} />}
       <button ref={anchor} type="button" className="yard-source-output-add hover:bg-primary-ghost-hover"
         aria-label="Create a file or site" aria-haspopup="menu" aria-expanded={open} popoverTarget={menuId} onClick={position}>
         <WorkspaceIcon name="plus" />
@@ -66,11 +63,10 @@ export function Outputs({ create, choose, reveal, cwd, turns, hostId, threadId, 
           </button>
         </li>;
         })}
-      </ul> : !loading && !error && <button type="button" className="yard-source-output-empty" aria-haspopup="menu" aria-expanded={open}
+      </ul> : !initialLoading && !error && <button type="button" className="yard-source-output-empty" aria-haspopup="menu" aria-expanded={open}
         popoverTarget={menuId} onClick={position}>Create a file or site</button>}
       {files.length > limit && <button type="button" className="yard-source-assets-more" onClick={() => setLimit(value => value + 50)}>
         Show more ({files.length - limit})</button>}
-      {loading && <p className="yard-source-assets-status" role="status">Loading outputs…{totalTurns > 0 && ` ${scannedTurns}/${totalTurns}`}</p>}
       {error && <p className="yard-source-assets-status" role="alert" title={error}>Couldn’t load all outputs.
         {' '}<button type="button" onClick={retry} disabled={loading}>Try again</button></p>}
     </div>

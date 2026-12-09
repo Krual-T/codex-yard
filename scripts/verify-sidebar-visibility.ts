@@ -229,6 +229,29 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.bringToFront();
+  const runningRow = page.locator(selector(ids[9]));
+  const spinner = runningRow.getByLabel('Working', { exact: true });
+  await runningRow.click();
+  const runningAnswer = page.getByText('Synthetic answer 9', { exact: true });
+  await runningAnswer.waitFor();
+  assert.equal(await runningRow.getAttribute('aria-current'), 'page');
+  assert.equal(await spinner.count(), 1, 'opening the chat must retain its running status');
+  const whileHovered = await spinner.isVisible();
+  await runningAnswer.hover();
+  assert.equal(await runningRow.evaluate(row => row === document.activeElement && !row.matches(':hover')), true,
+    'moving the pointer away must exercise the still-focused sidebar row');
+  const whileFocused = await spinner.isVisible();
+  await runningAnswer.click();
+  assert.deepEqual({ whileHovered, whileFocused, afterClickInChat: await spinner.isVisible() },
+    { whileHovered: true, whileFocused: true, afterClickInChat: true });
+  await runningRow.hover();
+  assert.equal(await spinner.evaluate(element => {
+    const actions = element.closest('.yard-source-thread-group')!.querySelector('.yard-source-thread-quick')!;
+    return getComputedStyle(actions).opacity === '1' && element.getBoundingClientRect().right <= actions.getBoundingClientRect().left;
+  }), true, 'the spinner must not overlap the visible quick actions');
+  await runningRow.screenshot({ path: join(output, 'working-selected.png') });
+  checks.push('Opening a running chat keeps its spinner visible on hover and while the sidebar row retains focus.');
+
   await page.locator(selector(ids[16])).click();
   await page.getByText('Paginated answer 5', { exact: true }).waitFor();
   await page.waitForFunction(id => {

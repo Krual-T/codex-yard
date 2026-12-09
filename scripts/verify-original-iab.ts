@@ -112,17 +112,17 @@ plugins=true
   await backend.request('plugin/install', { marketplacePath: join(projectRoot, '.agents/plugins/marketplace.json'), pluginName: 'browser', installAttemptId: 'original-iab' });
   interface Hook { key: string; currentHash: string; pluginId: string }
   const hooks = await backend.request<{ data: { hooks: Hook[] }[] }>('hooks/list', { cwds: [workspace] });
-  const browserHooks = hooks.data.flatMap(entry => entry.hooks).filter(hook => hook.pluginId === 'browser@codex-yard');
+  const browserHooks = hooks.data.flatMap(entry => entry.hooks).filter(hook => hook.pluginId === 'browser@agent-yard');
   assert.equal(browserHooks.length, 3);
   await backend.request('config/batchWrite', { edits: browserHooks.map(hook => ({ keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`, value: hook.currentHash, mergeStrategy: 'upsert' })), filePath: null, expectedVersion: null, reloadUserConfig: true });
-  await backend.request('config/batchWrite', { edits: [{ keyPath: 'plugins."browser@codex-yard".enabled', value: false, mergeStrategy: 'upsert' }],
+  await backend.request('config/batchWrite', { edits: [{ keyPath: 'plugins."browser@agent-yard".enabled', value: false, mergeStrategy: 'upsert' }],
     filePath: null, expectedVersion: null, reloadUserConfig: true });
   const config = nodeReplConfig({ mcp_servers: { node_repl: { tools: { js: { approval_mode: 'approve' } } } } }, {
     ...process.env, AGENTS_CODEX_BIN: codex, CODEX_HOME: home,
     YARD_IAB_SOCKET: iab.socketPath, YARD_BROWSER_BACKEND_PATHS: iab.socketPath,
-  }, ['browser@codex-yard']);
+  }, ['browser@agent-yard']);
   config['mcp_servers.node_repl'].env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = '1';
-  const pluginOverrides = standalonePluginConfig(['browser@codex-yard']);
+  const pluginOverrides = standalonePluginConfig(['browser@agent-yard']);
   Object.assign(config, pluginOverrides); report.threadPluginOverrides = pluginOverrides;
   const started = await backend.request('thread/start', { cwd: workspace, ephemeral: true, config }), threadId = started.thread.id;
   report.thread = threadId;
@@ -176,7 +176,7 @@ plugins=true
   });
   try { assert.match(await denied, /does not yet support restricted network policies/); checks.push('restricted network policy refuses attach'); } finally { native.destroy(); }
   const globalConfig = await backend.request('config/read', { cwd: workspace, includeLayers: false });
-  report.globalBrowserEnabled = record(record(record(globalConfig.config).plugins)['browser@codex-yard']).enabled;
+  report.globalBrowserEnabled = record(record(record(globalConfig.config).plugins)['browser@agent-yard']).enabled;
   assert.equal(report.globalBrowserEnabled, false);
   report.status = 'passed'; await writeFile(join(evidence, 'summary.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report, null, 2));

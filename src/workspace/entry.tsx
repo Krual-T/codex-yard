@@ -22,6 +22,8 @@ import { isInputRequest, useTurnRequests } from './turn-requests.tsx';
 import { TerminalPanel, type WorkspaceTerminalSession } from './terminal-panel.tsx';
 import { HomeTerminal } from './home-terminal.tsx';
 import { Sidebar, type ArchiveTarget, type RemoteSidebar } from './sidebar.tsx';
+import { FeishuConnectionProvider } from './feishu-connection.tsx';
+import { CodeupConnectionProvider } from './codeup-connection.tsx';
 import { startWorkspacePreferences } from './preferences.ts';
 import { type WorkspaceCommand } from './workspace-search.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
@@ -37,6 +39,8 @@ import './activity-style.css';
 installMobileInput();
 const ScheduledPage = lazy(() => import('./scheduled.tsx'));
 const SettingsPage = lazy(() => import('./settings.tsx'));
+const FeishuPage = lazy(() => import('./feishu-page.tsx'));
+const CodeupPage = lazy(() => import('./codeup-page.tsx'));
 const PluginsPage = lazy(() => import('./plugins.tsx'));
 
 function currentRoute() {
@@ -555,7 +559,9 @@ function App() {
           const props = { route: pageRoute, navigate, hosts: [{ hostId: 'local', label: 'Local' }, ...hosts.map(host => ({ hostId: host.hostId, label: host.displayName }))],
             projects: [{ hostId: 'local', data }, ...remotes].flatMap(source =>
             (source.data?.projects ?? []).map(project => ({ id: project.id, label: project.label, hostId: source.hostId }))) };
-          return pageRoute.startsWith('/settings') ? <SettingsPage {...props} /> : pageRoute.startsWith('/automations') ? <ScheduledPage {...props} /> : <PluginsPage {...props} />;
+          return pageRoute.startsWith('/feishu') ? <FeishuPage route={pageRoute} navigate={navigate} /> :
+            pageRoute.startsWith('/codeup') ? <CodeupPage navigate={navigate} /> :
+            pageRoute.startsWith('/settings') ? <SettingsPage {...props} /> : pageRoute.startsWith('/automations') ? <ScheduledPage {...props} /> : <PluginsPage {...props} />;
         })()}
       </Suspense></div>}
       {chatMounted && <div className="yard-source-workspace" ref={workspace} hidden={toolPage} inert={toolPage || (mobile && sidebarOpen)} aria-hidden={toolPage || (mobile && sidebarOpen)}>
@@ -681,4 +687,6 @@ const width = stored['sidebar-width'];
 if (typeof width === 'number' && Number.isFinite(width)) html.style.setProperty('--yard-source-sidebar-width', Math.max(240, Math.min(520, width)) + 'px');
 Object.assign(html.dataset, { codexWindowType: 'electron', windowType: 'electron', codexOs: 'linux', codexWindowChrome: 'application-menu' });
 startWorkspacePreferences();
-createRoot(document.getElementById('root')!).render(<FileContextMenuProvider><App /></FileContextMenuProvider>);
+createRoot(document.getElementById('root')!).render(<FileContextMenuProvider>
+  <FeishuConnectionProvider><CodeupConnectionProvider><App /></CodeupConnectionProvider></FeishuConnectionProvider>
+</FileContextMenuProvider>);

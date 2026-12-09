@@ -1,4 +1,4 @@
-import { AtSign, CalendarClock, ChevronDown, Monitor } from 'lucide-react';
+import { AtSign, CalendarClock, CalendarDays, ChevronDown, GitPullRequest, Monitor } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { workspaceThreadRoute } from '../native/history-startup.ts';
 import { compareStartupThreads, sidebarActivity, visibleSidebarThreads, type StartupHost, type StartupProject, type StartupSidebar, type StartupThread } from '../native/startup-sidebar.ts';
@@ -6,6 +6,8 @@ import { activeTurnBeforeArchive, archiveProjectTargets, archiveThread, browserA
 import { DeleteChatConfirmation, SidebarThreadMenu, type ThreadAction } from './sidebar-thread-menu.tsx';
 import { isBlockingRequest, isInputRequest, useTurnRequests } from './turn-requests.tsx';
 import { SidebarProfile } from './sidebar-profile.tsx';
+import { boundFeishu, feishuRoute, useFeishu } from './feishu-connection.tsx';
+import { codeupRoute, useCodeup } from './codeup-connection.tsx';
 import { SidebarProduct } from './sidebar-product.tsx';
 import { SidebarProjectRow } from './sidebar-project.tsx';
 import { WorkspaceSearch, type WorkspaceCommand } from './workspace-search.tsx';
@@ -695,6 +697,7 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
         className="yard-source-action sidebar-item hover:bg-primary-ghost-hover">
         <AtSign size={16} aria-hidden="true" />Plugins
       </a>
+      <IntegrationSidebarLinks active={active} select={select} />
       {syncError && <p role="status" className="yard-source-sidebar-error">{syncError}</p>}
       {sectionThreads.error && <p role="alert" className="yard-source-sidebar-error">{sectionThreads.error} <button type="button" onClick={sectionThreads.retry}>Retry loading section chats</button></p>}
       {navigationSections()}
@@ -724,4 +727,20 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
     </div>}
     {actionError && <p className="yard-source-sidebar-error" role="alert">{actionError}</p>}
   </div>;
+}
+
+function IntegrationSidebarLinks({ active, select }: { active?: string; select(route: string): void }) {
+  const feishu = boundFeishu(useFeishu().status);
+  const { status: codeup } = useCodeup();
+  const items = [
+    { route: feishuRoute, label: 'Feishu', Icon: CalendarDays, bound: !!feishu },
+    { route: codeupRoute, label: 'Codeup', Icon: GitPullRequest, bound: !!codeup && codeup.state !== 'disconnected' },
+  ];
+  return items.filter(item => item.bound).map(({ route, label, Icon }) => <a key={route}
+    href={'/?initialRoute=' + route} aria-current={active === route || active?.startsWith(route + '/') ? 'page' : undefined}
+    onClick={event => {
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); select(route); }
+    }} className="yard-source-action yard-integration-sidebar-link sidebar-item hover:bg-primary-ghost-hover">
+    <Icon size={16} aria-hidden="true" />{label}
+  </a>);
 }

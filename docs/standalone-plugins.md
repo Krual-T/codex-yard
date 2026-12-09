@@ -42,21 +42,21 @@ Run on the selected execution host, with the **existing backend's** Codex home. 
 
 ```bash
 yard_codex_home=/absolute/path/to/existing-codex-home
-yard_checkout=/absolute/path/to/codex-yard
+yard_checkout=/absolute/path/to/agent-yard
 CODEX_HOME="$yard_codex_home" codex plugin marketplace add "$yard_checkout"
-CODEX_HOME="$yard_codex_home" codex plugin add documents@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add pdf@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add spreadsheets@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add presentations@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add template-creator@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add computer-use@codex-yard
+CODEX_HOME="$yard_codex_home" codex plugin add documents@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add pdf@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add spreadsheets@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add presentations@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add template-creator@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add computer-use@agent-yard
 # Install these when their browser connection prerequisites below are ready.
-CODEX_HOME="$yard_codex_home" codex plugin add chrome@codex-yard
-CODEX_HOME="$yard_codex_home" codex plugin add browser@codex-yard
+CODEX_HOME="$yard_codex_home" codex plugin add chrome@agent-yard
+CODEX_HOME="$yard_codex_home" codex plugin add browser@agent-yard
 CODEX_HOME="$yard_codex_home" codex plugin list
 ```
 
-The backend must support native plugins; keep `[features] plugins = true` in its existing configuration if necessary. Plugin installation enables a package in the shared configuration. Review its required hooks as described below before turning it off. For Yard-only use, set that new package's `enabled` to `false` in Codex Settings → Plugins or its existing `[plugins."documents@codex-yard"]` table (repeat for the other new packages). Yard enables installed replacements per session. Keep the existing App marketplace entries and other settings. This is a one-time installation choice; Yard startup performs no configuration writes. On PowerShell, set `$env:CODEX_HOME` before the equivalent CLI commands.
+The backend must support native plugins; keep `[features] plugins = true` in its existing configuration if necessary. Plugin installation enables a package in the shared configuration. Review its required hooks as described below before turning it off. For Yard-only use, set that new package's `enabled` to `false` in Codex Settings → Plugins or its existing `[plugins."documents@agent-yard"]` table (repeat for the other new packages). Yard enables installed replacements per session. Keep the existing App marketplace entries and other settings. This is a one-time installation choice; Yard startup performs no configuration writes. On PowerShell, set `$env:CODEX_HOME` before the equivalent CLI commands.
 
 Open a new local Yard conversation and check Skills and MCP status, then run actual operations. `enabled = true` alone does not mean a package is installed or its external service is connected.
 
@@ -188,7 +188,7 @@ For Windows Chrome from WSL, use the Windows native host and standalone Windows 
 
 ## In-app Browser without an extension
 
-Install `browser@codex-yard` and an independent Chromium executable, then set:
+Install `browser@agent-yard` and an independent Chromium executable, then set:
 
 ```dotenv
 YARD_BROWSER_EXECUTABLE=/absolute/path/to/chromium

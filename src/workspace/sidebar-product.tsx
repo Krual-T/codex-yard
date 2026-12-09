@@ -37,7 +37,7 @@ export function SidebarProduct({ navigate }: { navigate(route: string): void }) 
     <ToolMenu align="start" label="Switch mode" className="yard-source-product-menu" triggerButton={
       <button type="button" id={id} className="yard-source-product-trigger" aria-label="Switch mode, current mode: Codex">
         <img alt="" width="22" height="22" src="/brand/icon.svg" />
-        <span className="yard-source-brand-wide">Codex Yard</span><span className="yard-source-brand-compact">Yard</span>
+        <span className="yard-source-brand-wide">Agent Yard</span><span className="yard-source-brand-compact">Yard</span>
         <ChevronDown size={12} className="text-tertiary" aria-hidden="true" />
       </button>
     }>

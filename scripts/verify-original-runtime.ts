@@ -128,7 +128,7 @@ print(json.dumps({'shift':bool(keys.raw[q//8]&(1<<(q%8))),'mouse':bool(m.value&(
   await connection.request('plugin/install', { marketplacePath: join(projectRoot, '.agents/plugins/marketplace.json'), pluginName: 'chrome', installAttemptId: 'browser-loader-fixture' });
   interface Hook { key: string; currentHash: string; pluginId: string; trustStatus: string }
   const hooks = await connection.request<{ data: { hooks: Hook[] }[] }>('hooks/list', { cwds: [workspace] });
-  const computerHooks = hooks.data.flatMap((entry: any) => entry.hooks).filter((hook: any) => hook.pluginId === 'computer-use@codex-yard');
+  const computerHooks = hooks.data.flatMap((entry: any) => entry.hooks).filter((hook: any) => hook.pluginId === 'computer-use@agent-yard');
   assert.equal(computerHooks.length, 3);
   // The same native approval used by the Hooks review UI, in this disposable
   // Codex home only. Yard must never approve hooks in a user's home at startup.
@@ -136,8 +136,8 @@ print(json.dumps({'shift':bool(keys.raw[q//8]&(1<<(q%8))),'mouse':bool(m.value&(
     keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`, value: hook.currentHash, mergeStrategy: 'upsert',
   })), filePath: null, expectedVersion: null, reloadUserConfig: true });
   report.hooks = await connection.request('hooks/list', { cwds: [workspace] });
-  assert.ok((report.hooks as typeof hooks).data.flatMap(entry => entry.hooks).filter(hook => hook.pluginId === 'computer-use@codex-yard').every(hook => hook.trustStatus === 'trusted'));
-  const config = nodeReplConfig({}, { ...selectedEnv, YARD_BROWSER_BACKEND_PATHS: join(root, 'no-personal-browser.sock') }, ['chrome@codex-yard']);
+  assert.ok((report.hooks as typeof hooks).data.flatMap(entry => entry.hooks).filter(hook => hook.pluginId === 'computer-use@agent-yard').every(hook => hook.trustStatus === 'trusted'));
+  const config = nodeReplConfig({}, { ...selectedEnv, YARD_BROWSER_BACKEND_PATHS: join(root, 'no-personal-browser.sock') }, ['chrome@agent-yard']);
   const started = await connection.request('thread/start', { cwd: workspace, ephemeral: true, config });
   const threadId = started.thread.id;
   async function js(code: string, timeout_ms?: number) {
@@ -164,7 +164,7 @@ print(json.dumps({'shift':bool(keys.raw[q//8]&(1<<(q%8))),'mouse':bool(m.value&(
   }
   const offset = await page.evaluate(() => ({ x: window.screenX + (window.outerWidth - window.innerWidth) / 2,
     y: window.screenY + window.outerHeight - window.innerHeight }));
-  const browserClient = join(home, 'plugins/cache/codex-yard/chrome/26.1103.60933/scripts/browser-client.mjs');
+  const browserClient = join(home, 'plugins/cache/agent-yard/chrome/26.1103.60933/scripts/browser-client.mjs');
   await access(browserClient);
   await modelJs(`var { setupBrowserRuntime } = await import(${JSON.stringify(browserClient)}); var agent = await setupBrowserRuntime(); nodeRepl.write(await agent.browsers.list());`);
   const browserOutput = JSON.stringify(report.lastModelInput);

@@ -36,9 +36,9 @@ test('caller nested, table and field overrides merge into policy before transpor
 });
 
 test('canonical packages replace only their installed counterparts in Yard session overrides', () => {
-  const files = filePluginNames.map(name => name + '@codex-yard');
+  const files = filePluginNames.map(name => name + '@agent-yard');
   const config = standalonePluginConfig([...files, 'documents@openai-primary-runtime', 'yard-artifacts@old', 'yard-node@old', 'unrelated@custom']);
-  assert.equal(config.plugins['documents@codex-yard'].enabled, true);
+  assert.equal(config.plugins['documents@agent-yard'].enabled, true);
   assert.equal(config.plugins['documents@openai-primary-runtime'].enabled, false);
   assert.equal(config.plugins['yard-artifacts@old'].enabled, false);
   assert.equal(config.plugins['yard-node@old'].enabled, false);
@@ -47,31 +47,31 @@ test('canonical packages replace only their installed counterparts in Yard sessi
 });
 
 test('a caller plugin override preserves other canonical packages and unrelated settings', () => {
-  const overrides = { model: 'chosen', plugins: { 'browser@codex-yard': { enabled: false }, 'custom@example': { enabled: true } } };
-  const config = standalonePluginConfig(['browser@codex-yard', 'documents@codex-yard', 'browser@other'], overrides);
+  const overrides = { model: 'chosen', plugins: { 'browser@agent-yard': { enabled: false }, 'custom@example': { enabled: true } } };
+  const config = standalonePluginConfig(['browser@agent-yard', 'documents@agent-yard', 'browser@other'], overrides);
   assert.equal(config.model, 'chosen');
-  assert.deepEqual(config.plugins, { 'browser@codex-yard': { enabled: false }, 'browser@other': { enabled: false },
-    'documents@codex-yard': { enabled: true }, 'custom@example': { enabled: true } });
-  assert.deepEqual(overrides.plugins, { 'browser@codex-yard': { enabled: false }, 'custom@example': { enabled: true } });
+  assert.deepEqual(config.plugins, { 'browser@agent-yard': { enabled: false }, 'browser@other': { enabled: false },
+    'documents@agent-yard': { enabled: true }, 'custom@example': { enabled: true } });
+  assert.deepEqual(overrides.plugins, { 'browser@agent-yard': { enabled: false }, 'custom@example': { enabled: true } });
 });
 
 test('caller dotted plugin switches fold into the native table after nested policy', () => {
-  const overrides = { plugins: { 'browser@codex-yard': { enabled: true, custom: 'keep' } },
-    'plugins."browser@codex-yard".enabled': false, 'plugins."custom@local.test".enabled': true, model: 'chosen' };
-  const config = standalonePluginConfig(['browser@codex-yard', 'pdf@codex-yard'], overrides);
-  assert.deepEqual(config.plugins['browser@codex-yard'], { enabled: false, custom: 'keep' });
+  const overrides = { plugins: { 'browser@agent-yard': { enabled: true, custom: 'keep' } },
+    'plugins."browser@agent-yard".enabled': false, 'plugins."custom@local.test".enabled': true, model: 'chosen' };
+  const config = standalonePluginConfig(['browser@agent-yard', 'pdf@agent-yard'], overrides);
+  assert.deepEqual(config.plugins['browser@agent-yard'], { enabled: false, custom: 'keep' });
   assert.deepEqual(config.plugins['custom@local.test'], { enabled: true });
-  assert.equal(config.plugins['pdf@codex-yard'].enabled, true);
-  assert.equal(config['plugins."browser@codex-yard".enabled'], undefined);
+  assert.equal(config.plugins['pdf@agent-yard'].enabled, true);
+  assert.equal(config['plugins."browser@agent-yard".enabled'], undefined);
   assert.equal(config['plugins."custom@local.test".enabled'], undefined);
   assert.equal(config.model, 'chosen');
-  assert.equal(overrides['plugins."browser@codex-yard".enabled'], false);
+  assert.equal(overrides['plugins."browser@agent-yard".enabled'], false);
 });
 
 test('WSL Windows desktop selection uses independent helpers without inheriting App pipes', () => {
   const env = { ...process.env, YARD_COMPUTER_TARGET: 'windows', YARD_WINDOWS_NODE: 'C:\\Node\\node.exe',
     YARD_WINDOWS_CODEX_BIN: 'C:\\Codex\\codex.exe', YARD_IAB_SOCKET: '/private/browser.sock', YARD_BROWSER_BACKEND_PATHS: '/private/browser.sock:/private/chrome.sock' };
-  const config = nodeReplConfig({}, env, ['browser@codex-yard', 'chrome@codex-yard'])['mcp_servers.node_repl'];
+  const config = nodeReplConfig({}, env, ['browser@agent-yard', 'chrome@agent-yard'])['mcp_servers.node_repl'];
   assert.match(config.env.OAI_SKY_CONFIG_PATH, /sky-windows-options\.json$/);
   assert.match(config.env.OAI_SKY_WINDOWS_BIN, /sky-windows-helper\.ts$/);
   assert.equal(config.env.YARD_WINDOWS_NODE, env.YARD_WINDOWS_NODE);
@@ -86,7 +86,7 @@ test('WSL Windows desktop selection uses independent helpers without inheriting 
 test('an installed original Browser replacement disables the App-managed cua_repl plugin only in its session', () => {
   const app = 'unified-computer-use@openai-bundled';
   assert.equal(standalonePluginConfig([app]).plugins[app], undefined);
-  for (const replacement of ['browser@codex-yard', 'chrome@codex-yard']) {
+  for (const replacement of ['browser@agent-yard', 'chrome@agent-yard']) {
     assert.equal(standalonePluginConfig([app, replacement]).plugins[app].enabled, false);
   }
 });

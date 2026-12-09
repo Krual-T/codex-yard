@@ -13,7 +13,8 @@ import { deleteQueuedSubmission, forkSidechat, listSidechats, renameThread, resu
 import { browserAtoms, writeAtom } from './host.ts';
 import { Outputs } from './outputs.tsx';
 import { attachmentOutput, type OutputFile, type OutputType, type PluginMention } from './output-types.ts';
-import { SourcesPanel, SourcesSummary, useConversationSources } from './conversation-sources.tsx';
+import { SourcesPanel, SourcesSummary } from './conversation-sources.tsx';
+import { useConversationAssets } from './use-conversation-assets.ts';
 import { composerInput, type PromptAttachment } from './composer-input.ts';
 import { conversationScope, pendingMessages } from './pending-messages.ts';
 import { FileTypeIcon } from './file-type-icon.tsx';
@@ -444,8 +445,9 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
     };
   }, [rightOpen, tabs, mac, expanded, mainTabId, tabId]);
   const summaryOpen = !rightOpen && (inline ? pinned : popoverOpen);
-  const sources = useConversationSources(turns, stream, { hostId, threadId: parentId, cwd,
+  const assets = useConversationAssets(turns, stream, { hostId, threadId: parentId, cwd,
     enabled: summaryOpen || rightOpen && tab?.tool.kind === 'sources' });
+  const sources = { ...assets.sources, history: assets };
   useEffect(() => {
     if (!summaryOpen || inline) return;
     const outside = (event: PointerEvent) => {
@@ -707,7 +709,7 @@ export function ConversationPanels({ ref, parentId, hostId, title, workspace, cr
     {summaryOpen && <aside className="yard-source-summary rounded-2xl bg-surface-elevated-secondary electron:elevation-prominent" id={summaryId} ref={summarySurface}
       aria-label="Conversation summary" data-summary-inline={inline} data-summary-panel-variant="summary" data-summary-panel-density="default">
       <div data-plan-navigation-scope={JSON.stringify([hostId, parentId])} />
-      <Outputs create={createOutput} cwd={cwd} turns={turns} choose={openOutput} reveal={revealOutput} hostId={hostId} threadId={parentId} stream={stream} />
+      <Outputs create={createOutput} choose={openOutput} reveal={revealOutput} hostId={hostId} assets={assets} />
       {subagents.size > 0 && <SummarySection key={`${hostId}:${parentId}:subagents`} sectionKey="subagents"
         title="Subagents" itemCount={subagents.size} className="yard-source-subagent-list">
         {[...subagents].map(([id, child]) => <AgentLink key={id} id={id} name={subagentTitle(child)}

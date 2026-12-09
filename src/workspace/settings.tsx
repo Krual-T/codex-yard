@@ -11,6 +11,8 @@ import { HooksSettings, McpSettings, PluginInventory, TextFileDialog } from './p
 import { defaultTheme, fontFamilyValue, themePalette, themeSetting, usePreference, writePreference,
   type ThemePalette, type ThemeVariant } from './preferences.ts';
 import { threadDisplayTitle } from './composer-input.ts';
+import { FeishuSettings } from './feishu-settings.tsx';
+import { CodeupSettings } from './codeup-settings.tsx';
 
 installModelProviders(React);
 installBrowserNotifications(React);
@@ -26,7 +28,7 @@ const NotificationButton = ({ children, onClick, disabled }: { children: React.R
 const groups: { name: string; tabs: [string, string][] }[] = [
   { name: 'Personal', tabs: [['general-settings', 'General'], ['appearance', 'Appearance'], ['archived-chats', 'Archived chats'],
     ['agent', 'Configuration'], ['personalization', 'Personalization'], ['pets', 'Mini & Pets'], ['keyboard-shortcuts', 'Keyboard shortcuts']] },
-  { name: 'Integrations', tabs: [['plugins-settings', 'Plugins'], ['computer-use', 'Computer use'], ['browser-use', 'Browser']] },
+  { name: 'Integrations', tabs: [['plugins-settings', 'Plugins'], ['computer-use', 'Computer use'], ['browser-use', 'Browser'], ['feishu', 'Feishu'], ['codeup', 'Codeup']] },
   { name: 'Coding', tabs: [['hooks-settings', 'Hooks'], ['connections', 'Connections'], ['git-settings', 'Git'], ['local-environments', 'Environments'], ['worktrees', 'Worktrees']] },
 ];
 
@@ -270,7 +272,8 @@ export default function SettingsPage({ route, navigate, projects, hosts }: Works
   const section = route.split(/[?#]/)[0]!.split('/')[2] || 'general-settings';
   const title = groups.flatMap(group => group.tabs).find(([id]) => id === section)?.[1] ?? 'Settings';
   const [hostId, setHostId] = useState('local'), [projectId, setProjectId] = useState('');
-  const project = projects.find(project => project.id === projectId && project.hostId === hostId);
+  const instanceSettings = section === 'feishu' || section === 'codeup';
+  const project = !instanceSettings ? projects.find(project => project.id === projectId && project.hostId === hostId) : undefined;
   const readRoot = useCallback(async () => project ? (await import('./host.ts')).projectRoot(project.id, project.hostId) : undefined, [project?.id, project?.hostId]);
   const root = usePageData(readRoot);
   const cwd = project ? root.value : undefined;
@@ -279,16 +282,18 @@ export default function SettingsPage({ route, navigate, projects, hosts }: Works
       aria-current={section === id ? 'page' : undefined} onClick={event => {
         if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate('/settings/' + id); }
       }}>{label}</a>)}</section>)}</nav>
-    <article className="yard-workspace-page" aria-label="Settings"><header><h1>{title}</h1><div className="yard-page-inline">
+    <article className="yard-workspace-page" aria-label="Settings"><header><h1>{title}</h1>{!instanceSettings && <div className="yard-page-inline">
       <label>Host<select value={hostId} onChange={event => { setHostId(event.currentTarget.value); setProjectId(''); }}>{hosts.map(host => <option key={host.hostId} value={host.hostId}>{host.label}</option>)}</select></label>
       <label>Project<select value={projectId} onChange={event => setProjectId(event.currentTarget.value)}><option value="">User defaults</option>
         {projects.filter(project => project.hostId === hostId).map(project => <option key={project.id} value={project.id}>{project.label}</option>)}</select></label>
-    </div></header><PageError error={root.error} retry={root.refresh} />
+    </div>}</header><PageError error={root.error} retry={root.refresh} />
     <div key={section + ':' + hostId + ':' + projectId}>
       {section === 'general-settings' ? <GeneralSettings hostId={hostId} /> : section === 'appearance' ? <AppearanceSettings /> :
         section === 'agent' ? <ConfigurationSettings hostId={hostId} cwd={cwd} /> : section === 'personalization' ? <PersonalizationSettings hostId={hostId} /> :
         section === 'archived-chats' ? <ArchivedSettings hostId={hostId} navigate={navigate} /> : section === 'pets' ? <PetsSettings /> :
         section === 'connections' ? <ConnectionsSettings /> : section === 'browser-use' ? <BrowserSettings /> :
+        section === 'feishu' ? <FeishuSettings navigate={navigate} /> :
+        section === 'codeup' ? <CodeupSettings navigate={navigate} /> :
         section === 'plugins-settings' ? <><PluginInventory hostId={hostId} cwd={cwd} /><McpSettings hostId={hostId} /></> :
         section === 'computer-use' ? <PluginInventory hostId={hostId} cwd={cwd} computerOnly /> :
         section === 'hooks-settings' ? <HooksSettings hostId={hostId} cwd={cwd} /> : section === 'keyboard-shortcuts' ? <PageSection title="Keyboard shortcuts">

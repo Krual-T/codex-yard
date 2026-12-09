@@ -53,10 +53,10 @@ test('cloud inventory is off by default and cold resume/start never wait for plu
   const h = await fixture(t, false);
   h.local.handlers.set('plugin/installed', () => NO_REPLY);
   h.local.handlers.set('plugin/list', () => NO_REPLY);
-  const cache = join(h.root, 'codex/plugins/cache/codex-yard/browser/1.0.0/.codex-plugin');
+  const cache = join(h.root, 'codex/plugins/cache/agent-yard/browser/1.0.0/.codex-plugin');
   await mkdir(cache, { recursive: true });
   await writeFile(join(cache, 'plugin.json'), JSON.stringify({ name: 'browser', interface: { displayName: 'Browser' } }));
-  h.local.handlers.set('config/read', () => ({ config: { plugins: { 'browser@codex-yard': { enabled: true } } } }));
+  h.local.handlers.set('config/read', () => ({ config: { plugins: { 'browser@agent-yard': { enabled: true } } } }));
   const threadId = '00000000-0000-4000-8000-000000000011';
   h.local.threads.set(threadId, fixtureThread(threadId, h.root));
   const configReads = () => h.local.calls('config/read').filter(message => message.params.cwd === h.root).length;
@@ -70,10 +70,10 @@ test('cloud inventory is off by default and cold resume/start never wait for plu
   assert.ok(started.result.thread.id);
   assert.equal(configReads() - beforeStart, 1);
   const params = h.local.messages.find(message => message.method === 'thread/resume')!.params;
-  assert.equal(record(record(record(params.config).plugins)['browser@codex-yard']).enabled, true);
+  assert.equal(record(record(record(params.config).plugins)['browser@agent-yard']).enabled, true);
   assert.match(JSON.stringify(params.config), /browser-service/);
   const inventory = (await h.rpc('plugin/installed')).result;
-  assert.equal(inventory.marketplaces[0].plugins[0].id, 'browser@codex-yard');
+  assert.equal(inventory.marketplaces[0].plugins[0].id, 'browser@agent-yard');
   assert.equal(h.local.messages.some(message => message.method === 'plugin/installed' || message.method === 'plugin/list'), false);
   assert.deepEqual((await h.network()).body, { cloudEnabled: false, proxyUrl: '' });
   const denied = await h.rpc('plugin/reconcile');
@@ -86,11 +86,11 @@ test('cloud inventory is off by default and cold resume/start never wait for plu
   h.local.handlers.set('plugin/installed', () => ({ marketplaces: [{ name: 'cloud', plugins: [] }] }));
   assert.equal((await h.rpc('plugin/installed')).result.marketplaces[0].name, 'cloud');
   await h.network({ operation: 'save', cloudEnabled: false, proxyUrl: '' });
-  assert.equal((await h.rpc('plugin/installed')).result.marketplaces[0].name, 'codex-yard');
+  assert.equal((await h.rpc('plugin/installed')).result.marketplaces[0].name, 'agent-yard');
 });
 
 async function browserSkill(h: Awaited<ReturnType<typeof fixture>>) {
-  const source = join(h.root, 'plugins/browser'), cache = join(h.root, 'codex/plugins/cache/codex-yard/browser/1.0.0');
+  const source = join(h.root, 'plugins/browser'), cache = join(h.root, 'codex/plugins/cache/agent-yard/browser/1.0.0');
   const relativePath = 'skills/control-in-app-browser/SKILL.md';
   for (const root of [source, cache]) {
     await mkdir(join(root, '.codex-plugin'), { recursive: true });
@@ -103,10 +103,10 @@ async function browserSkill(h: Awaited<ReturnType<typeof fixture>>) {
   const marketplacePath = join(h.root, '.agents/plugins/marketplace.json');
   await writeFile(marketplacePath, JSON.stringify({ plugins: [{ name: 'browser', source: { source: 'local', path: 'plugins/browser' } }] }));
   const config = {
-    plugins: { 'browser@codex-yard': { enabled: false }, 'browser@openai-bundled': { enabled: true }, 'yard-node@codex-yard': { enabled: true } },
-    marketplaces: { 'codex-yard': { source_type: 'local', source: h.root } },
+    plugins: { 'browser@agent-yard': { enabled: false }, 'browser@openai-bundled': { enabled: true }, 'yard-node@agent-yard': { enabled: true } },
+    marketplaces: { 'agent-yard': { source_type: 'local', source: h.root } },
   };
-  for (const [market, name] of [['openai-bundled', 'browser'], ['codex-yard', 'yard-node']]) {
+  for (const [market, name] of [['openai-bundled', 'browser'], ['agent-yard', 'yard-node']]) {
     const path = join(h.root, 'codex/plugins/cache', market!, name!, '1.0.0/.codex-plugin');
     await mkdir(path, { recursive: true });
     await writeFile(join(path, 'plugin.json'), JSON.stringify({ name, version: '1.0.0' }));
@@ -126,7 +126,7 @@ test('local Skills project original session plugin metadata onto the installed c
   const userSkill = { name: 'personal', path: '/user/SKILL.md', scope: 'user', enabled: true, custom: 'native' };
   const nativeError = { path: '/broken/SKILL.md', message: 'Native parser error' };
   const reply = { data: [h.root, join(h.root, 'disabled')].map(cwd => ({ cwd, skills: [userSkill,
-    { name: 'browser:old', pluginId: 'browser@openai-bundled' }, { name: 'yard-node:js', pluginId: 'yard-node@codex-yard' }], errors: [nativeError], original: true })), nativeField: 3 };
+    { name: 'browser:old', pluginId: 'browser@openai-bundled' }, { name: 'yard-node:js', pluginId: 'yard-node@agent-yard' }], errors: [nativeError], original: true })), nativeField: 3 };
   const alias = join(h.root, 'browser-skill-link');
   await symlink(plugin.path, alias);
   h.local.handlers.set('skills/list', params => { assert.equal(params.forceReload, true); return reply; });
@@ -148,7 +148,7 @@ test('local Skills project original session plugin metadata onto the installed c
     assert.deepEqual(entry.errors, [nativeError]);
     assert.equal(entry.original, true);
     assert.deepEqual(entry.skills, [userSkill, { ...plugin.skill, path: plugin.path, enabled: entry.cwd === h.root,
-      scope: 'user', pluginId: 'browser@codex-yard', interface: { ...plugin.skill.interface, iconSmall: join(plugin.cache, 'assets/icon.png') } }]);
+      scope: 'user', pluginId: 'browser@agent-yard', interface: { ...plugin.skill.interface, iconSmall: join(plugin.cache, 'assets/icon.png') } }]);
   }
   assert.equal(h.local.messages.some(message => message.method === 'config/batchWrite' || message.method === 'skills/config/write'), false);
   const native = { ...result.data[0].skills[1], dependencies: { tools: [{ type: 'mcp', value: 'browser' }] }, enabled: false };

@@ -17,7 +17,7 @@ test('a fresh host serves the checked-in interface, JavaScript, stylesheet and f
     dataDir: join(root, 'data'), codexHome: join(root, 'codex') });
   const index = await fetch(app.url);
   assert.equal(index.status, 200);
-  assert.match(await index.text(), /Codex Yard/);
+  assert.match(await index.text(), /Agent Yard/);
   const status = await (await fetch(app.url + '/api/status')).json();
   assert.equal(status.rendererVersion, rendererVersion);
   const font = (await readdir(join(rendererRoot, 'assets'))).find(name => name.endsWith('.woff2'));

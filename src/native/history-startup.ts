@@ -17,7 +17,7 @@ export function usesPinnedToolRenderer(route: string) {
 }
 
 export function isWorkspacePageRoute(route: string) {
-  return /^\/(?:settings|plugins|skills|automations)(?:[/?#]|$)/.test(route);
+  return /^\/(?:settings|plugins|skills|automations|feishu|codeup)(?:[/?#]|$)/.test(route);
 }
 
 export function parseWorkspaceThreadRoute(route: string) {

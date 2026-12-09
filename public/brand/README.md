@@ -1,4 +1,4 @@
-# Codex Yard identity
+# Agent Yard identity
 
 The Y is a junction: two streams of work meet in one shared workspace. Its two arms remain legible at favicon size.
 

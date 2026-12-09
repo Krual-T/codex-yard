@@ -8,7 +8,7 @@ export const brandAssets = {
 
 export const webManifest = {
   id: '/',
-  name: 'Codex Yard',
+  name: 'Agent Yard',
   short_name: 'Yard',
   start_url: '/',
   scope: '/',
@@ -102,7 +102,7 @@ ${sidebarWordmark}::before {
   background: url("${brandAssets.icon}") center / contain no-repeat;
 }
 ${sidebarWordmark}::after {
-  content: "Codex Yard"; font-size: 17px; font-weight: 600; letter-spacing: -.4px;
+  content: "Agent Yard"; font-size: 17px; font-weight: 600; letter-spacing: -.4px;
 }
 @media (max-width: 600px) {
   ${sidebarWordmark}::after { content: "Yard"; font-size: 16px; }
@@ -155,7 +155,7 @@ ${sidebarWordmark}::after {
 
 export function withVisualFeedback(html: string): string {
   return html
-    .replace(/<title>[^<]*<\/title>/, '<title>Codex Yard</title>')
+    .replace(/<title>[^<]*<\/title>/, '<title>Agent Yard</title>')
     // The desktop document defaults to 'none' and has no web manifest policy.
     .replace(/(<meta http-equiv="Content-Security-Policy" content=")/, '$1manifest-src &#39;self&#39;; ')
     .replace('</head>', `
@@ -163,7 +163,7 @@ export function withVisualFeedback(html: string): string {
 <link rel="icon" type="image/svg+xml" sizes="any" href="${brandAssets.icon}">
 <link rel="apple-touch-icon" sizes="180x180" href="${brandAssets.apple}">
 <link rel="manifest" href="/site.webmanifest">
-<meta name="apple-mobile-web-app-title" content="Codex Yard">
+<meta name="apple-mobile-web-app-title" content="Agent Yard">
 <meta name="theme-color" content="#193B65">
 <link rel="preload" as="image" href="${brandAssets.icon}">
 <style data-workbench-visual-feedback>${styles}</style>

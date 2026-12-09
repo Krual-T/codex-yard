@@ -1,6 +1,6 @@
 import { decodeHTML } from 'entities';
 import { CodeXml, WrapText } from 'lucide-react';
-import type { Token, Tokens } from 'marked';
+import { Lexer, type Token, type Tokens } from 'marked';
 import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { highlightCode } from './code-highlighter.ts';
@@ -24,6 +24,7 @@ export const WorkspaceOutputLinks = createContext<{ cwd: string; hostId?: string
   openImages?(images: readonly EditableImage[], selectedId: string): void } | null>(null);
 const StreamingMarkdown = createContext(false);
 const MarkdownLinkContent = createContext(false);
+const ExternalMarkdown = createContext(false);
 
 const languages: Record<string, string> = { sh: 'Bash', bash: 'Bash', shell: 'Bash', ts: 'TypeScript', typescript: 'TypeScript',
   js: 'JavaScript', javascript: 'JavaScript', py: 'Python', python: 'Python', json: 'JSON', css: 'CSS', html: 'HTML' };
@@ -56,7 +57,9 @@ function highlightedCode(highlight: HighlightCode, code: string, language: strin
 }
 
 function CodeBlock({ token }: { token: Tokens.Code }) {
+  const external = useContext(ExternalMarkdown);
   const streaming = useContext(StreamingMarkdown);
+  if (external) return <pre><code>{token.text}</code></pre>;
   const language = token.lang?.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? '';
   const complete = !streaming || !hasOpenFence(token.raw);
   const surface = <CodeSurface token={token} language={language} complete={complete} />;
@@ -121,8 +124,13 @@ function markup(tokens: Token[]): ReactNode {
 }
 
 function MessageLink({ token }: { token: Tokens.Link }) {
+  const external = useContext(ExternalMarkdown);
   const workspace = useContext(WorkspaceOutputLinks);
   const fileMenu = useFileContextMenu();
+  if (external) {
+    const href = externalLink(token.href);
+    return href ? <a href={href} target="_blank" rel="noreferrer">{markup(token.tokens)}</a> : <span>{markup(token.tokens)}</span>;
+  }
   const special = messageLinkTarget(token.href, token.text);
   const href = special?.kind === 'external' ? special.href : externalLink(token.href);
   const file = !href && fileFromLink(token.href, workspace?.cwd ?? '');
@@ -247,12 +255,19 @@ export const MarkdownFileBlocks = memo(function MarkdownFileBlocks({ tokens, par
   </div>;
 });
 
+export const ExternalMarkdownBlocks = memo(function ExternalMarkdownBlocks({ text }: { text: string }) {
+  const tokens = useMemo(() => Lexer.lex(text, { gfm: true }), [text]);
+  return <ExternalMarkdown value><div dir="auto">{markup(tokens)}</div></ExternalMarkdown>;
+});
+
 function MarkdownImage({ token }: { token: Tokens.Image }) {
+  const external = useContext(ExternalMarkdown);
   const workspace = useContext(WorkspaceOutputLinks);
   const linked = useContext(MarkdownLinkContent);
   const [failed, setFailed] = useState<string>();
   const [preview, setPreview] = useState(false);
   const alt = decodeHTML(token.text);
+  if (external) return <span>{alt || 'Image'}</span>;
   const file = fileFromLink(token.href, workspace?.cwd ?? '');
   if (file?.preview === 'html') return linked ? <span>{alt}</span> :
     <Visualization key={file.path} path={file.path} wide={false} title={alt || token.title || undefined} />;

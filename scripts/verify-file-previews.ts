@@ -56,7 +56,9 @@ const word = await readFile(join(assets, 'project-brief-e08b85749970.docx'));
 const imageDirectory = join(files, '配图');
 await mkdir(imageDirectory);
 await mkdir(join(files, '文档网络'));
+await mkdir(join(files, '.agents'));
 await Promise.all([
+  writeFile(join(files, '.agents', 'guide.md'), '# HIDDEN_FOLDER_PREVIEW_OK'),
   writeFile(join(files, '文档网络', 'start.md'), '---\ntags: [knowledge]\n---\n# NETWORK_CLI_START\n\n[Next](./next.md)'),
   writeFile(join(files, '文档网络', 'next.md'), '# NETWORK_CLI_NEXT\n\n[[start]]'),
 ]);
@@ -335,12 +337,21 @@ try {
     checks.push('Native document citations navigate directly between pages of the same open PDF');
   }
   if (sourceWorkspace) {
-    const openNetwork = async () => {
+    const openFiles = async () => {
       await openChat();
       const openPanel = page!.getByRole('button', { name: 'Open right sidebar', exact: true });
       if (await openPanel.count()) await openPanel.click();
       await page!.getByRole('button', { name: 'New tab', exact: true }).last().click();
       await page!.locator('.yard-new-tab-card').filter({ hasText: /^Files$/ }).click();
+    };
+    await openFiles();
+    const filesPanel = page.getByRole('complementary', { name: 'Files', exact: true });
+    await filesPanel.getByRole('treeitem', { name: '.agents', exact: true }).click();
+    await filesPanel.getByRole('treeitem', { name: 'guide.md', exact: true }).click();
+    await filesPanel.getByRole('heading', { name: 'HIDDEN_FOLDER_PREVIEW_OK', exact: true }).waitFor();
+    checks.push('Files shows and expands hidden directories by default and opens their contents');
+    const openNetwork = async () => {
+      await openFiles();
       await page!.getByRole('button', { name: '文档网络', exact: true }).click();
     };
     await openNetwork();

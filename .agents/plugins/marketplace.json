@@ -1,5 +1,5 @@
 {
-  "name": "codex-yard",
+  "name": "agent-yard",
   "plugins": [
     {
       "name": "documents",

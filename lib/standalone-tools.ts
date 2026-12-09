@@ -35,7 +35,7 @@ export function nodeReplConfig(effective: Record<string, unknown>, env: NodeJS.P
   if (previous.enabled !== false && display && !/^:[0-9]+(?:\.0)?$/.test(display)) throw new Error('YARD_COMPUTER_DISPLAY must select a local X11 screen 0, for example :0 or :99.0.');
   const sky = display || windows
     ? { sky: join(projectRoot, 'lib/sky-service.ts') } : {};
-  const browser = installedIds.some(id => id === 'browser@codex-yard' || id === 'chrome@codex-yard');
+  const browser = installedIds.some(id => id === 'browser@agent-yard' || id === 'chrome@agent-yard');
   const browserService = join(projectRoot, 'plugins/browser/scripts/browser-service.mjs');
   return { 'mcp_servers.node_repl': {
     ...policy, command: executable, args: [],
@@ -85,17 +85,17 @@ export function standalonePluginConfig(installedIds: readonly string[], override
   // A nested table preserves complete plugin IDs instead of literal quotes.
   const plugins: Record<string, Record<string, unknown>> = {};
   for (const name of pluginNames) {
-    const id = name + '@codex-yard';
+    const id = name + '@agent-yard';
     if (!installedIds.includes(id)) continue;
     plugins[id] = { enabled: true };
     for (const other of installedIds) if (other !== id && other.startsWith(name + '@')) plugins[other] = { enabled: false };
   }
   for (const [legacy, replacement] of [['yard-node', null], ['yard-computer', 'computer-use'], ['yard-artifacts', 'documents']] as const) {
-    if (replacement && !installedIds.includes(replacement + '@codex-yard')) continue;
-    if (legacy === 'yard-artifacts' && !filePluginNames.every(name => installedIds.includes(name + '@codex-yard'))) continue;
+    if (replacement && !installedIds.includes(replacement + '@agent-yard')) continue;
+    if (legacy === 'yard-artifacts' && !filePluginNames.every(name => installedIds.includes(name + '@agent-yard'))) continue;
     for (const id of installedIds) if (id.startsWith(legacy + '@')) plugins[id] = { enabled: false };
   }
-  if (installedIds.some(id => id === 'browser@codex-yard' || id === 'chrome@codex-yard') &&
+  if (installedIds.some(id => id === 'browser@agent-yard' || id === 'chrome@agent-yard') &&
       installedIds.includes('unified-computer-use@openai-bundled')) {
     plugins['unified-computer-use@openai-bundled'] = { enabled: false };
   }

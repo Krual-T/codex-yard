@@ -176,7 +176,7 @@ export function createPlugins(options: Options) {
         for (const market of inventory.marketplaces) {
           for (const value of market.plugins as ObjectValue[]) {
             const id = String(value.id), name = String(value.name), cacheRoot = record(value.source).path;
-            if (market.name !== 'codex-yard' || !sessionPackages.has(name) || !policy[id]?.enabled) continue;
+            if (market.name !== 'agent-yard' || !sessionPackages.has(name) || !policy[id]?.enabled) continue;
             try {
               if (typeof market.path !== 'string') throw new Error('The installed package has no registered local marketplace');
               if (typeof cacheRoot !== 'string' || !isAbsolute(cacheRoot)) throw new Error('The installed package has no cache path');

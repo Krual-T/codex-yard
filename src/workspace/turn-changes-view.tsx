@@ -1,5 +1,5 @@
 import { ChevronsUpDown, ChevronRight, Columns2, Diff, FileSearch, PanelRight, Rows2, Undo2, WrapText } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { TurnSummary } from '../../lib/codex-protocol.ts';
 import { changeName, turnChanges, type ChangedPatch } from './turn-changes.ts';
 import { mergeLiveTurns, type TurnStream, type WorkspaceTurn } from './turn-stream.ts';
@@ -55,11 +55,12 @@ export function TurnChangeCard({ turn, open }: { turn: WorkspaceTurn; open: Open
 type Line = { number?: number; type?: 'added' | 'removed'; text: string };
 type Pair = [Line | undefined, Line | undefined];
 
-function patchRows(patch: ChangedPatch, split: boolean): Pair[] {
-  const rows: Pair[] = [];
-  if (!patch.hunks.length) return (patch.raw?.trimEnd().split('\n') ?? [])
-    .map(text => [{ text } as Line, undefined]);
-  for (const hunk of patch.hunks) {
+function patchSections(patch: ChangedPatch, split: boolean) {
+  if (!patch.hunks.length) return patch.raw ? [{
+    heading: '', rows: patch.raw.trimEnd().split('\n').map((text): Pair => [{ text }, undefined]),
+  }] : [];
+  return patch.hunks.map(hunk => {
+    const rows: Pair[] = [];
     let old = hunk.oldStart, next = hunk.newStart;
     let before: Line[] = [], after: Line[] = [];
     const flush = () => {
@@ -82,26 +83,31 @@ function patchRows(patch: ChangedPatch, split: boolean): Pair[] {
       }
     }
     flush();
-  }
-  return rows;
+    const range = (start: number, lines: number) => (lines === 0 ? start - 1 : start) + ',' + lines;
+    return { heading: '@@ -' + range(hunk.oldStart, hunk.oldLines) + ' +' + range(hunk.newStart, hunk.newLines) + ' @@', rows };
+  });
 }
 
-function DiffCell({ line, beside }: { line?: Line; beside?: Line }) {
+function DiffCell({ line, old, unified }: { line?: Line; old?: Line; unified?: boolean }) {
+  const marker = line?.type === 'added' ? '+' : line?.type === 'removed' ? '-' : ' ';
   return <span className="yard-source-diff-cell" data-diff-line={line?.type}>
-    {beside && <span className="yard-source-diff-number">{beside.number}</span>}
-    <span className="yard-source-diff-number">{line?.number}</span>
+    {unified && <span className="yard-source-diff-number">{old?.number}</span>}
+    <span className="yard-source-diff-number">{unified && line?.type === 'removed' ? undefined : line?.number}</span>
+    <span className="yard-source-diff-marker" aria-hidden="true">{marker}</span>
     <code>{line?.text || ' '}</code>
   </span>;
 }
 
-function PatchLines({ patch, split, wrap }: { patch: ChangedPatch; split: boolean; wrap: boolean }) {
-  const rows = useMemo(() => patchRows(patch, split), [patch, split]);
-  if (!rows.length) return <p className="yard-source-diff-empty">{patch.isBinary ? 'Binary file changed' : 'No line changes'}</p>;
-  return <div className="yard-source-change-patch" aria-label="Diff" tabIndex={0} data-split={split} data-wrap={wrap}>
-    {rows.map(([before, after], index) => <div className="yard-source-diff-row" key={index}>
-      {split ? <><DiffCell line={before} /><DiffCell line={after} /></> :
-        <DiffCell line={after ?? before} beside={after && before ? before : undefined} />}
-    </div>)}
+export function PatchLines({ patch, split, wrap }: { patch: ChangedPatch; split: boolean; wrap: boolean }) {
+  const sections = useMemo(() => patchSections(patch, split), [patch, split]);
+  if (!sections.length) return <p className="yard-source-diff-empty">{patch.isBinary ? 'Binary file changed' : 'No line changes'}</p>;
+  return <div className="yard-source-change-patch" aria-label="Diff" tabIndex={0} dir="ltr" data-split={split} data-wrap={wrap}>
+    {sections.map(({ heading, rows }, index) => <Fragment key={index}>
+      {heading && <div className="yard-source-diff-hunk">{heading}</div>}
+      {rows.map(([before, after], line) => <div className="yard-source-diff-row" key={line}>
+        {split ? <><DiffCell line={before} /><DiffCell line={after} /></> : <DiffCell line={after ?? before} old={before} unified />}
+      </div>)}
+    </Fragment>)}
   </div>;
 }
 

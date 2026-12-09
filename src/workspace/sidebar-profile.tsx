@@ -7,6 +7,7 @@ import type { HostMessage } from '../native/protocol.ts';
 import { profileLabel, sendHostMessage } from './host.ts';
 import { AccountUsageSummary, useConversationUsage } from './conversation-usage.tsx';
 import { rateLimitBuckets } from './conversation-metrics.ts';
+import { FeishuSidebarAccount } from './feishu-connection.tsx';
 
 export const workspacePlugins = '/?initialRoute=/plugins';
 export function scheduledTasksUrl(returnRoute?: string) {
@@ -129,6 +130,7 @@ export function SidebarProfile({ navigate }: { navigate(route: string): void }) 
   }
 
   return <footer className="yard-source-profile">
+    <div className="yard-source-profile-row">
     <button ref={trigger} type="button" className="yard-source-profile-trigger sidebar-item hover:bg-primary-ghost-hover"
       aria-haspopup="menu" aria-expanded={showProfile} popoverTarget={id} onClick={event => {
         const menu = surface.current;
@@ -140,6 +142,8 @@ export function SidebarProfile({ navigate }: { navigate(route: string): void }) 
       }}>
       <WorkspaceIcon name="gear" /><span>{label}</span>
     </button>
+    <FeishuSidebarAccount navigate={navigate} />
+    </div>
     {error && <p role="alert" className="yard-source-sidebar-error">{error}</p>}
     <div ref={surface} id={id} className="yard-source-profile-menu bg-surface-elevated-secondary/90 backdrop-blur-sm"
       popover="auto" role="menu" aria-label={label} tabIndex={-1}

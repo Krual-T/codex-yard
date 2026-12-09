@@ -43,8 +43,7 @@ export function useConversationAssets(turns: readonly TurnSummary[] | undefined,
   const retry = useCallback(() => { void cache.load(reader, true); }, [cache, reader]);
   useEffect(() => {
     cache.observe(mergeLiveTurns(turns ?? emptyTurns, live), known, cwd);
-    if (enabled) void cache.load(reader);
-  }, [cache, reader, turns, live, known, cwd, enabled]);
+  }, [cache, turns, live, known, cwd]);
   useEffect(() => {
     // Reopening a cached conversation also checks changes made by other clients
     // while this projection had no visible consumer.

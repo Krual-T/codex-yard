@@ -6,6 +6,7 @@ export type ConversationAssetsSnapshot = {
   files: readonly OutputFile[];
   sources: ConversationSources;
   loading: boolean;
+  initialLoading: boolean;
   complete: boolean;
   scannedTurns: number;
   totalTurns: number;
@@ -37,9 +38,10 @@ export class ConversationAssets {
   private revision = 0;
   private listed = false;
   private loading = false;
+  private initialScanSettled = false;
   private cwd: string;
   private snapshot: ConversationAssetsSnapshot = { files: [], sources: conversationSources([], new Map()),
-    loading: false, complete: false, scannedTurns: 0, totalTurns: 0 };
+    loading: false, initialLoading: true, complete: false, scannedTurns: 0, totalTurns: 0 };
 
   constructor(cwd = '') { this.cwd = cwd; }
   readonly read = () => this.snapshot;
@@ -91,13 +93,13 @@ export class ConversationAssets {
     this.discovery = Promise.resolve();
     this.turns.clear(); this.order = []; this.full.clear(); this.dirty.clear(); this.outputs.clear();
     this.present.clear(); this.checked.clear(); this.failedChecks.clear(); this.errors.clear();
-    this.listed = false; this.loading = false;
+    this.listed = false; this.loading = false; this.initialScanSettled = false;
     this.publish();
   }
 
   load(reader: Reader, refresh = false) {
     if (this.pending) return this.pending;
-    if (!refresh && this.listed && !this.dirty.size && !this.errors.size && !this.failedChecks.size) return Promise.resolve();
+    if (!refresh && this.snapshot.complete) return Promise.resolve();
     const revision = this.revision;
     const current = () => revision === this.revision;
     this.loading = true;
@@ -157,7 +159,7 @@ export class ConversationAssets {
       } catch (error) {
         if (current()) this.errors.add(error instanceof Error ? error.message : String(error));
       } finally {
-        if (current()) { this.pending = undefined; this.loading = false; this.publish(); }
+        if (current()) { this.pending = undefined; this.loading = false; this.initialScanSettled = true; this.publish(); }
       }
     };
     this.pending = run();
@@ -212,7 +214,7 @@ export class ConversationAssets {
     const candidates = new Map([...this.outputs.values()].flat().map(file => [file.path, file]));
     const files = [...candidates.values()].filter(file => this.present.has(file.path));
     const failed = this.errors.size > 0 || [...this.failedChecks].some(path => candidates.has(path));
-    this.snapshot = { files, sources: conversationSources(turns, new Map()), loading: this.loading,
+    this.snapshot = { files, sources: conversationSources(turns, new Map()), loading: this.loading, initialLoading: !this.initialScanSettled,
       complete: this.listed && !this.dirty.size && turns.every(turn => turn.status === 'inProgress' || this.full.has(turn.id)) && !failed,
       scannedTurns: turns.filter(turn => this.full.has(turn.id)).length, totalTurns: turns.length,
       ...(failed ? { error: [...this.errors][0] ?? 'Some files could not be checked. Try again.' } : {}) };

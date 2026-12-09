@@ -6,7 +6,7 @@ export type ChangedPatch = { hunks: StructuredPatchHunk[]; raw?: string; isBinar
 export type ChangedFile = { path: string; patches: ChangedPatch[]; added: number; removed: number };
 export type Changes = { files: ChangedFile[]; added: number; removed: number };
 
-function readPatches(diff: string): StructuredPatch[] {
+export function readPatches(diff: string): StructuredPatch[] {
   try { return parsePatch(diff); } catch { return []; }
 }
 

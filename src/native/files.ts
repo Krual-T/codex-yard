@@ -209,7 +209,7 @@ export function createFiles(options: { dataDir: string; workspace: string; hosts
     for (let at = 0; at < listed.entries.length; at += 8) {
       const batch = await Promise.all(listed.entries.slice(at, at + 8).map(async entry => {
         const name = entry.fileName, entryPath = posix.join(target, name);
-        if (!unbounded && params.includeHidden !== true && name.startsWith('.')) return null;
+        if (!unbounded && !entry.isDirectory && params.includeHidden !== true && name.startsWith('.')) return null;
         if (params.directoriesOnly && !entry.isDirectory) return null;
         try {
           const info = await daemonMetadata(hostId, entryPath);

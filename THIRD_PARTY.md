@@ -61,6 +61,19 @@ The Chrome companion bundles this project's transport and declares dependencies 
 
 Codex and OpenAI names identify the products with which this independent project interoperates. No affiliation or endorsement is claimed.
 
+## Feishu calendar and web components
+
+FullCalendar `@fullcalendar/core`, `@fullcalendar/daygrid` and `@fullcalendar/timegrid` 6.1.22
+(MIT, Adam Shaw) and Preact 10.12.1 (MIT, Jason Miller) provide the read-only week grid.
+They are built into a standalone chunk loaded only when that grid is rendered. Their
+license notices are retained in `feishu-week-runtime.ts` and the generated bundle.
+
+The optional Feishu integration loads the [Docs Component SDK](https://open.feishu.cn/document/uYjL24iN/uYDO3YjL2gzN24iN3cjN/introduction)
+1.0.13 and the [web component SDK](https://open.feishu.cn/document/common-capabilities/web-components/selector)
+1.2.21 for Selector and UserProfile. Both load from Feishu's CDNs with integrity
+hashes, run on the separate preview origin, and are not bundled or redistributed
+by Yard. Feishu's terms apply.
+
 ## Original Node REPL and Sky runtime
 
 `vendor/node-repl/0.0.30-20261014203459-0849368674e2/linux-x64` retains the original Linux x64 `node_repl` executable and upstream manifest from the Codex App CUA runtime (archive version `0.0.30/20261014203459-0849368674e2`). It also contains original `@oai/sky` 0.7.8, the Linux helper, and shipped `@statsig/js-client` / `@statsig/client-core` 3.33.3. The upstream Node notice is retained as `UPSTREAM-NODE-LICENSE`; package notices remain alongside their files. That Node notice does not relicense other components. No executable is translated or patched; standalone Node launches it through Yard's project-authored configuration. `lib/sky-service.ts` adds turn-owned input cleanup around the original RPC service.

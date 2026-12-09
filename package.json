@@ -1,5 +1,5 @@
 {
-  "name": "codex-yard",
+  "name": "agent-yard",
   "version": "0.2.0",
   "private": true,
   "description": "A browser workspace for local and SSH Codex sessions",
@@ -108,6 +108,8 @@
     "@codemirror/search": "6.7.3",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.38.8",
+    "@fullcalendar/core": "6.1.22",
+    "@fullcalendar/timegrid": "6.1.22",
     "@lezer/highlight": "1.2.5",
     "@lezer/markdown": "1.8.3",
     "@mermaid-js/layout-elk": "0.2.3",

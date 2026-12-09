@@ -2,8 +2,14 @@ import { useId, useState, type ReactNode } from 'react';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import './summary-section.css';
 
-export function SummarySection({ sectionKey, title, itemCount, actions, className, children }: {
-  sectionKey: string; title: string; itemCount: number; actions?: ReactNode; className?: string; children: ReactNode;
+export function SummaryScanProgress({ label, scannedTurns, totalTurns }: { label: string; scannedTurns: number; totalTurns: number }) {
+  return <span className="yard-summary-scan-progress" role="status" aria-label={label} title={label}>
+    Loading…{totalTurns > 0 && ` ${scannedTurns}/${totalTurns}`}
+  </span>;
+}
+
+export function SummarySection({ sectionKey, title, itemCount, status, actions, className, children }: {
+  sectionKey: string; title: string; itemCount: number; status?: ReactNode; actions?: ReactNode; className?: string; children: ReactNode;
 }) {
   const id = useId();
   // An explicit choice survives streamed list updates. Until the user chooses,
@@ -20,6 +26,7 @@ export function SummarySection({ sectionKey, title, itemCount, actions, classNam
         {!expanded && <span className="yard-summary-section-count" aria-hidden="true">{itemCount}</span>}
         <WorkspaceIcon name="questionChevron" size={12} className="yard-summary-section-chevron" />
       </button>
+      {status}
       {actions}
     </header>
     <div id={id + '-content'} className="yard-summary-section-content" hidden={!expanded}

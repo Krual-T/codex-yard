@@ -65,6 +65,30 @@ test('A temporary file or history failure preserves successful entries, exposes 
   assert.equal(assets.read().error, 'history unavailable');
 });
 
+test('Summary progress is initial-only across streamed updates, refresh and retry, and resets on revert', async () => {
+  const assets = new ConversationAssets('/project');
+  const saved = turn('saved', [answer('report.pdf')]);
+  const reader = { list: async () => ({ data: [saved], nextCursor: null }), activity: async () => saved.items, outputs,
+    exists: async () => true };
+  assert.equal(assets.read().initialLoading, true);
+  await assets.load(reader);
+  assets.observe([{ ...turn('stream', [answer('partial.pdf')]), status: 'inProgress' }]);
+  const update = assets.load(reader);
+  assert.equal(assets.read().loading, true);
+  assert.equal(assets.read().initialLoading, false);
+  await update;
+  const refresh = assets.load({ ...reader, list: async () => { throw new Error('offline'); } }, true);
+  assert.equal(assets.read().initialLoading, false);
+  assert.equal(assets.read().files.some(file => file.name === 'report.pdf'), true);
+  await refresh;
+  assert.equal(assets.read().error, 'offline');
+  await assets.load(reader, true);
+  assert.equal(assets.read().initialLoading, false);
+  assert.equal(assets.read().error, undefined);
+  assets.invalidate();
+  assert.equal(assets.read().initialLoading, true);
+});
+
 test('Only a real revert or authoritative removed turn drops its discovered outputs', async () => {
   const assets = new ConversationAssets('/project');
   const old = turn('old', [answer('removed.pdf')]), kept = turn('kept', [answer('kept.pdf')]);

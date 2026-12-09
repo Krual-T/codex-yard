@@ -121,7 +121,7 @@ plugins=true
   await rpc('marketplace/add', { source: projectRoot });
   await rpc('plugin/install', { marketplacePath: join(projectRoot, '.agents/plugins/marketplace.json'), pluginName: 'browser', installAttemptId: 'original-iab-ui' });
   const hooks = await rpc<{ data: { hooks: { key: string; currentHash: string; pluginId: string }[] }[] }>('hooks/list', { cwds: [workspace] });
-  const browserHooks = hooks.data.flatMap(value => value.hooks).filter(value => value.pluginId === 'browser@codex-yard');
+  const browserHooks = hooks.data.flatMap(value => value.hooks).filter(value => value.pluginId === 'browser@agent-yard');
   assert.equal(browserHooks.length, 3);
   await rpc('config/batchWrite', { edits: browserHooks.map(hook => ({ keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`, value: hook.currentHash, mergeStrategy: 'upsert' })), filePath: null, expectedVersion: null, reloadUserConfig: true });
   // Yard supplies the native runtime, trusted service and session socket. The

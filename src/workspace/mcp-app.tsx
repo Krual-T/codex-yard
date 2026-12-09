@@ -78,7 +78,7 @@ function McpAppFrame({ resource, scope, item, name, docked, canDock, onFullscree
       const modes = record(params.appCapabilities).availableDisplayModes;
       const fullscreen = canDock && (!Array.isArray(modes) || modes.includes('fullscreen'));
       onFullscreen(fullscreen);
-      send({ id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'Codex Yard', version: '1.0.0' },
+      send({ id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'Agent Yard', version: '1.0.0' },
         hostCapabilities: { serverTools: {} }, hostContext: { theme, displayMode, availableDisplayModes: fullscreen ? ['inline', 'fullscreen'] : ['inline'] } } });
       return;
     }

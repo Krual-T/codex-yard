@@ -36,7 +36,7 @@ await build({
 const dependencies = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 await writeFile(join(clientDir, 'package.json'), JSON.stringify({
   name: 'codex-yard-chrome-client', version: '0.4.0', private: true, type: 'module',
-  description: 'Connect this computer’s existing Chrome to Codex Yard using official Chrome DevTools MCP',
+  description: 'Connect this computer’s existing Chrome to Agent Yard using official Chrome DevTools MCP',
   bin: { 'codex-yard-chrome': './client.mjs' }, engines: { node: '>=22.12' }, files: ['client.mjs'],
   dependencies: { 'chrome-devtools-mcp': dependencies.devDependencies['chrome-devtools-mcp'], ws: dependencies.dependencies.ws },
 }, null, 2) + '\n');
@@ -57,6 +57,7 @@ const workspaceChunks = await build({
     'document-network-worker': 'src/workspace/document-network-worker.ts',
     'markdown-file-worker': 'src/workspace/markdown-file-worker.ts',
     'native-file-tree': 'src/workspace/native-file-tree-runtime.ts',
+    'feishu-week': 'src/workspace/feishu-week-runtime.ts',
   }, outdir: '.local/source-chunks',
   entryNames: '[name]-[hash]', metafile: true, bundle: true, format: 'esm', target: ['safari17', 'chrome120'],
   minify: true, logLevel: 'info',
@@ -115,6 +116,7 @@ await build({
     __yardDocumentNetworkWorkerUrl: JSON.stringify(workspaceEntry('src/workspace/document-network-worker.ts').js),
     __yardMarkdownFileWorkerUrl: JSON.stringify(workspaceEntry('src/workspace/markdown-file-worker.ts').js),
     __yardFileTreeUrl: JSON.stringify(workspaceEntry('src/workspace/native-file-tree-runtime.ts').js),
+    __yardFeishuWeekUrl: JSON.stringify(workspaceEntry('src/workspace/feishu-week-runtime.ts').js),
     __yardCodeHighlighterUrl: JSON.stringify(markdownEntry('code-highlight')),
     __yardMermaidUrl: JSON.stringify(markdownEntry('mermaid')),
     __yardKatexUrl: JSON.stringify(markdownEntry('katex')),

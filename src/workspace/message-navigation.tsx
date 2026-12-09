@@ -150,6 +150,7 @@ function MessageNavigationRail({ scope, markers, scroller, content, preview, rev
   const [planHost, setPlanHost] = useState<HTMLElement | null>(null);
   const [active, setActive] = useState<string[]>([]);
   const [hover, setHover] = useState<string>();
+  const [focused, setFocused] = useState<string>();
   const [tooltip, setTooltip] = useState<string>();
   const [previewError, setPreviewError] = useState<string>();
   const [previewing, setPreviewing] = useState<string>();
@@ -164,10 +165,9 @@ function MessageNavigationRail({ scope, markers, scroller, content, preview, rev
   const plans = markers.filter(marker => marker.kind === 'plan');
   const railMarkers = planHost ? markers.filter(marker => marker.kind !== 'plan') : markers;
   const visible = room && (railMarkers.length >= 4 || railMarkers.some(marker => marker.kind === 'plan'));
-  const selected = markers.find(marker => marker.id === hover);
+  const selected = markers.find(marker => marker.id === (hover ?? focused));
   const previewMarker = markers.find(marker => marker.id === tooltip);
-  const targeted = hover ?? active[0];
-  const targetIndex = railMarkers.findIndex(marker => marker.id === targeted);
+  const targetIndex = railMarkers.findIndex(marker => marker.id === hover);
 
   useLayoutEffect(() => {
     const workspace = scroller.current?.closest('.yard-source-workspace') ?? document.body;
@@ -220,7 +220,7 @@ function MessageNavigationRail({ scope, markers, scroller, content, preview, rev
   }, [markers, scroller, content]);
 
   useEffect(() => {
-    if (!visible) { setHover(undefined); setTooltip(undefined); }
+    if (!visible) { setHover(undefined); setFocused(undefined); setTooltip(undefined); }
   }, [visible]);
   useEffect(() => {
     if (!selected || !visible) return;
@@ -286,6 +286,7 @@ function MessageNavigationRail({ scope, markers, scroller, content, preview, rev
         if (anchorFor(content.current, marker.id)) { keyboardTarget.current = marker.id; void reveal(marker, false); }
       }} onPointerUp={event => {
         dragging.current = false;
+        if (!rail.current?.contains(document.elementFromPoint(event.clientX, event.clientY))) setHover(undefined);
         if (!suppressClick.current && pressed.current) { keyboardTarget.current = pressed.current.id; void reveal(pressed.current); }
         pressed.current = undefined;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
@@ -293,16 +294,16 @@ function MessageNavigationRail({ scope, markers, scroller, content, preview, rev
       {Array.from({ length: Math.ceil(railMarkers.length / 64) }, (_, chunk) => <div className="yard-source-message-navigation-group" key={chunk}>
         {railMarkers.slice(chunk * 64, chunk * 64 + 64).map((marker, offset) => {
           const index = chunk * 64 + offset, distance = Math.abs(index - targetIndex);
-          const width = targetIndex < 0 || distance > 3 ? 6 : 6 + 20 * [1, .7, .4, .2][distance]!;
           return <button type="button" key={marker.id} data-marker-id={marker.id}
             aria-label={marker.kind === 'plan' ? `Go to plan: ${marker.prompt}` : `Go to message ${index + 1}`}
             data-plan-marker={marker.kind === 'plan' || undefined}
             aria-current={active.includes(marker.id) ? 'location' : undefined} aria-describedby={tooltip === marker.id ? 'yard-message-preview-' + encodeURIComponent(marker.id) : undefined}
-            data-targeted={marker.id === targeted || undefined} data-active={active.includes(marker.id) || undefined}
-            onPointerEnter={() => setHover(marker.id)} onFocus={() => { setHover(marker.id); void preview(marker).catch(() => setPreviewError(marker.id)); }}
-            onBlur={() => setHover(undefined)} onClick={event => {
+            data-targeted={marker.id === hover || undefined} data-active={active.includes(marker.id) || undefined}
+            onPointerEnter={() => setHover(marker.id)} onFocus={() => { setFocused(marker.id); void preview(marker).catch(() => setPreviewError(marker.id)); }}
+            onBlur={() => setFocused(undefined)} onClick={event => {
               if (event.detail === 0) { keyboardTarget.current = marker.id; void reveal(marker); }
-            }}>{marker.kind === 'plan' ? <span className="yard-source-plan-navigation-label">Plan</span> : <span style={{ width }} />}</button>;
+            }}>{marker.kind === 'plan' ? <span className="yard-source-plan-navigation-label">Plan</span> :
+              <span className="yard-source-message-navigation-marker" data-neighbor-distance={targetIndex >= 0 && distance <= 3 ? distance : undefined} />}</button>;
         })}
       </div>)}
     </div>

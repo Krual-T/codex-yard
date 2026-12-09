@@ -83,9 +83,9 @@ try {
   }
   const marketplacePath = join(workspace, '.agents/plugins/marketplace.json');
   const added = await rpc('marketplace/add', { source: workspace });
-  assert.equal(added.marketplaceName, 'codex-yard');
+  assert.equal(added.marketplaceName, 'agent-yard');
   const listing = await rpc('plugin/list', { cwds: [workspace], marketplaceKinds: ['local'] });
-  const market = listing.marketplaces.find((value: any) => value.name === 'codex-yard');
+  const market = listing.marketplaces.find((value: any) => value.name === 'agent-yard');
   assert.deepEqual(market.plugins.map((value: any) => value.name).sort(), [...packages].sort());
   checks.push('Real CLI discovers all eight canonical plugin packages through the Yard bridge');
   const detailSkills = new Map<string, Record<string, any>[]>();
@@ -94,7 +94,7 @@ try {
     const plugin = await rpc('plugin/read', { marketplacePath, pluginName: name });
     assert.equal(plugin.plugin.summary.installed, true);
     assert.equal(plugin.plugin.summary.enabled, true);
-    detailSkills.set(name + '@codex-yard', plugin.plugin.skills);
+    detailSkills.set(name + '@agent-yard', plugin.plugin.skills);
   }
   const nativeSkills = record(await app.control.request('skills/list', { cwds: [workspace], forceReload: true }));
   const nativeSkillPaths = (Array.isArray(nativeSkills.data) ? nativeSkills.data : []).flatMap(entry =>
@@ -102,7 +102,7 @@ try {
   report.skillPaths = [...detailSkills].flatMap(([pluginId, skills]) => skills.map(skill => ({ pluginId, name: skill.name,
     detailsPath: skill.path, nativePath: nativeSkillPaths.find(value => value.pluginId === pluginId && value.name === skill.name)?.path })));
   const setPackages = (names: string[], enabled: boolean) => rpc('config/batchWrite', {
-    edits: names.map(name => ({ keyPath: 'plugins."' + name + '@codex-yard".enabled', value: enabled, mergeStrategy: 'upsert' })),
+    edits: names.map(name => ({ keyPath: 'plugins."' + name + '@agent-yard".enabled', value: enabled, mergeStrategy: 'upsert' })),
     filePath: null, expectedVersion: null, reloadUserConfig: true });
   for (const enabled of [false, true]) {
     await setPackages(['computer-use'], enabled);
@@ -111,16 +111,16 @@ try {
   checks.push('Native plugin enable controls use the real CLI configuration contract');
   await setPackages(packages, false);
   const disabledNative = await app.control.request<Record<string, any>>('skills/list', { cwds: [workspace], forceReload: true });
-  assert.ok(!disabledNative.data.flatMap((value: any) => value.skills).some((value: any) => packages.some(name => value.pluginId === name + '@codex-yard')));
+  assert.ok(!disabledNative.data.flatMap((value: any) => value.skills).some((value: any) => packages.some(name => value.pluginId === name + '@agent-yard')));
   for (const name of packages) {
     const detail = (await rpc('plugin/read', { marketplacePath, pluginName: name })).plugin;
     assert.equal(detail.summary.enabled, false);
     assert.ok(detail.skills.length > 0);
   }
   const allSkills = await rpc('skills/list', { cwds: [workspace], forceReload: true });
-  const projectedSkills = allSkills.data.flatMap((value: any) => value.skills).filter((value: any) => packages.some(name => value.pluginId === name + '@codex-yard'));
+  const projectedSkills = allSkills.data.flatMap((value: any) => value.skills).filter((value: any) => packages.some(name => value.pluginId === name + '@agent-yard'));
   assert.deepEqual(allSkills.data.flatMap((value: any) => value.errors), []);
-  assert.equal(projectedSkills.length, nativeSkillPaths.filter(value => packages.some(name => value.pluginId === name + '@codex-yard')).length);
+  assert.equal(projectedSkills.length, nativeSkillPaths.filter(value => packages.some(name => value.pluginId === name + '@agent-yard')).length);
   for (const skill of projectedSkills) {
     const native = nativeSkillPaths.find(value => value.pluginId === skill.pluginId && value.name === skill.name)!;
     assert.ok(native, skill.name);
@@ -135,7 +135,7 @@ try {
     assert.ok(allSkills.data.flatMap((value: any) => value.skills).some((value: any) => value.name === name), name);
   }
   checks.push('With all eight packages globally disabled, Yard exposes the original native Skill metadata at the exact installed cache paths without changing global policy');
-  const computer = projectedSkills.find((value: any) => value.pluginId === 'computer-use@codex-yard')!;
+  const computer = projectedSkills.find((value: any) => value.pluginId === 'computer-use@agent-yard')!;
   await rpc('skills/config/write', { path: computer.path, enabled: false });
   const disabledProjection = await rpc('skills/list', { cwds: [workspace], forceReload: true });
   assert.equal(disabledProjection.data.flatMap((value: any) => value.skills).find((value: any) => value.path === computer.path).enabled, false);
@@ -156,7 +156,7 @@ try {
   const restoredProjection = await rpc('skills/list', { cwds: [workspace], forceReload: true });
   assert.equal(restoredProjection.data.flatMap((value: any) => value.skills).find((value: any) => value.path === computer.path).enabled, true);
   const globalPlugins = record(record(await app.control.request('config/read', { includeLayers: false })).config).plugins;
-  for (const name of packages) assert.equal(record(record(globalPlugins)[name + '@codex-yard']).enabled, false);
+  for (const name of packages) assert.equal(record(record(globalPlugins)[name + '@agent-yard']).enabled, false);
   report.projectedSkills = projectedSkills.map((skill: any) => ({ name: skill.name, path: skill.path, pluginId: skill.pluginId }));
   checks.push('A Skill toggle uses the native installed path, stays disabled in Yard and the native loader, and leaves package global settings disabled');
   if (process.argv.includes('--ui')) {
@@ -197,7 +197,7 @@ try {
       while (!skillReplies.length && Date.now() < skillDeadline) await delay(50);
       assert.ok(skillReplies.length, 'The renderer requested native skills/list');
       const uiSkills = skillReplies.at(-1)!.result.data.flatMap((value: any) => value.skills)
-        .filter((value: any) => packages.some(name => value.pluginId === name + '@codex-yard'));
+        .filter((value: any) => packages.some(name => value.pluginId === name + '@agent-yard'));
       assert.deepEqual(uiSkills.map((value: any) => value.name).sort(), projectedSkills.map((value: any) => value.name).sort());
       report.ui = { sourceWorkspace: process.argv.includes('--source-workspace'), pluginOwnedSkillsDelivered: uiSkills.length,
         pluginOwnedSkillsOnSkillsPage: process.argv.includes('--source-workspace') };
@@ -266,13 +266,13 @@ try {
   }
   checks.push('Missing original runtime preserves native disabled/optional/required behavior: ordinary chats start, required startup fails');
   for (const name of packages) {
-    await rpc('plugin/uninstall', { pluginId: name + '@codex-yard' });
+    await rpc('plugin/uninstall', { pluginId: name + '@agent-yard' });
     assert.equal((await rpc('plugin/read', { marketplacePath, pluginName: name })).plugin.summary.installed, false);
   }
   const removedSkills = await rpc('skills/list', { cwds: [workspace], forceReload: true });
-  assert.ok(!removedSkills.data.flatMap((value: any) => value.skills).some((value: any) => packages.some(name => value.pluginId === name + '@codex-yard')));
+  assert.ok(!removedSkills.data.flatMap((value: any) => value.skills).some((value: any) => packages.some(name => value.pluginId === name + '@agent-yard')));
   checks.push('Uninstall removes the canonical packages and their Skills from the real CLI inventory');
-  await rpc('marketplace/remove', { marketplaceName: 'codex-yard' });
+  await rpc('marketplace/remove', { marketplaceName: 'agent-yard' });
   checks.push('The native marketplace registration is removed through the same bridge');
   const config = await app.control.request('config/read', { includeLayers: false });
   // Exercise the actual CLI HTTP client through a loopback proxy, using only a

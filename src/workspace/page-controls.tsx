@@ -7,18 +7,24 @@ export const fetchHost = <T,>(endpoint: string, params: Record<string, unknown> 
   requestWorkspaceFetch<T>(sendHostMessage, endpoint, params, hostId);
 export const failureText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function usePageData<T>(read: () => Promise<T>) {
-  const [result, setResult] = useState<{ read: () => Promise<T>; value: T }>();
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+export function usePageData<T>(read: (fresh: boolean) => Promise<T>, { freshOnRefresh = false } = {}) {
+  const [revision, setRevision] = useState<{ read: typeof read }>();
+  const [result, setResult] = useState<{ read: typeof read; revision: typeof revision; value: T }>();
+  const [failure, setFailure] = useState<{ read: typeof read; revision: typeof revision; error: string }>();
+  const refresh = useCallback(() => setRevision({ read }), [read]);
   useEffect(() => {
     let current = true;
-    setError('');
-    void read().then(value => { if (current) setResult({ read, value }); }, error => { if (current) setError(failureText(error)); });
+    setFailure(undefined);
+    void read(freshOnRefresh && revision?.read === read)
+      .then(value => { if (current) setResult({ read, revision, value }); },
+        error => { if (current) setFailure({ read, revision, error: failureText(error) }); });
     return () => { current = false; };
-  }, [read, revision]);
-  return { value: result?.read === read ? result.value : undefined, error, refresh };
+  }, [read, revision, freshOnRefresh]);
+  return {
+    value: result?.read === read && (!freshOnRefresh || result.revision === revision) ? result.value : undefined,
+    error: failure?.read === read && failure.revision === revision ? failure.error : '',
+    refresh,
+  };
 }
 
 export function PageSection({ title, children }: { title: string; children: ReactNode }) {

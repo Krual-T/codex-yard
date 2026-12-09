@@ -48,12 +48,49 @@ const app = await createNativeWorkbench({ port: 0, dataDir: join(root, 'data'), 
 const browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ??
   join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true,
   args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-const page = await browser.newPage({ viewport: { width: reference ? 2200 : 1600, height: 1000 }, reducedMotion: 'reduce' });
+const page = await browser.newPage({ viewport: { width: 2200, height: 1000 }, reducedMotion: 'reduce' });
 page.setDefaultTimeout(8000);
 const errors: string[] = [], checks: string[] = [], layouts: unknown[] = [];
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') console.error(message.text().slice(0, 500)); });
 const markers = () => reference ? page.locator('[data-thread-user-message-navigation-item-id]') : page.getByRole('navigation', { name: 'Message navigation', exact: true }).getByRole('button');
+async function appearance() {
+  const target = await markers().count() - 2;
+  async function capture(state: string, expanded?: 'hover' | 'focus') {
+    await page.waitForTimeout(200);
+    const styles = await markers().evaluateAll((buttons, original) => buttons.map((button, index) => {
+      const marker = original ? button.firstElementChild!.firstElementChild! : button.firstElementChild!;
+      const line = original ? marker.firstElementChild! : marker;
+      const rect = line.getBoundingClientRect(), row = button.getBoundingClientRect(), style = getComputedStyle(marker);
+      return { index, current: button.hasAttribute('aria-current'), width: rect.width, height: rect.height,
+        left: rect.left - row.left, opacity: Number(style.opacity), color: style.color,
+        focused: button.matches(':focus-visible') };
+    }), reference);
+    await writeFile(join(output, 'appearance-' + state + '.json'), JSON.stringify(styles, null, 2));
+    layouts.push({ name: 'appearance-' + state, markerCount: styles.length,
+      widths: [...new Set(styles.map(row => row.width))], leftOffsets: [...new Set(styles.map(row => row.left))] });
+    for (const row of styles) {
+      const distance = Math.abs(row.index - target);
+      const width = expanded === 'hover' ? [26, 20, 14, 10][distance] ?? 6 : expanded === 'focus' && distance === 0 ? 26 : 6;
+      assert.ok(Math.abs(row.width - width) < .02, `${state}: message ${row.index + 1} width ${row.width}, expected ${width}`);
+      assert.equal(row.left, 0, state + ': lines share a fixed left edge');
+      assert.equal(row.height, 2, state + ': line height');
+      assert.equal(row.opacity, expanded && distance === 0 ? 1 : row.current && expanded !== 'hover' ? .6 : .4,
+        state + ': interaction highlight is separate from visible-message highlight');
+    }
+    if (expanded === 'focus') assert.equal(styles[target]!.focused, true);
+    await page.screenshot({ path: join(output, 'appearance-' + state + '.png'), animations: 'disabled' });
+  }
+  const editor = page.getByRole('textbox', { name: 'Work with Codex', exact: true }).first();
+  await page.mouse.move(0, 0); await capture('idle');
+  await markers().nth(target).hover(); await capture('hover', 'hover');
+  await page.mouse.move(0, 0); await capture('leave');
+  await markers().nth(target - 1).focus(); await page.keyboard.press('Tab'); await capture('focus', 'focus');
+  await editor.focus(); await capture('blur');
+  await markers().nth(target).hover(); await page.mouse.down(); await page.mouse.move(0, 0); await page.mouse.up();
+  await editor.focus(); await capture('drag-out');
+  checks.push('Idle/leave/blur keep 6px lines; hover uses 26/20/14/10px; keyboard focus expands only its target; left edges and opacity match the pinned renderer');
+}
 async function layout(name: string) {
   await page.waitForTimeout(200);
   const geometry = await page.locator('[data-thread-user-message-navigation-content]:visible').first().evaluate(async (body, prefix) => {
@@ -89,6 +126,7 @@ try {
   await page.getByRole('textbox', { name: 'Work with Codex', exact: true }).first().waitFor({ timeout: 30000 });
   await markers().first().waitFor({ timeout: 30000 });
   await layout('wide');
+  await appearance();
   if (!reference) {
     await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click();
     await page.getByRole('button', { name: 'New tab', exact: true }).last().click();
@@ -115,11 +153,12 @@ try {
     const editor = page.getByRole('textbox', { name: 'Work with Codex', exact: true }).first();
     await editor.fill('Navigation must preserve this unsent draft.');
     const previews = () => fake.messages.filter(message => message.method === 'thread/turns/list' && message.params.itemsView === 'summary' && message.params.limit === 1);
+    const previewsBefore = previews().length;
     await (await marker(16)).hover();
     await page.getByRole('tooltip').getByText('Question 15', { exact: true }).waitFor();
-    assert.equal(previews().length, 1);
+    assert.equal(previews().length, previewsBefore + 1);
     await page.mouse.move(0, 0); await (await marker(16)).hover(); await page.waitForTimeout(350);
-    assert.equal(previews().length, 1);
+    assert.equal(previews().length, previewsBefore + 1);
     assert.equal(await markers().count(), 133);
     checks.push('Delayed on-demand preview is deduplicated and cached; hydrated steering prompt has its own key');
     await (await marker(16)).click(); await visiblePrompt('Question 15');

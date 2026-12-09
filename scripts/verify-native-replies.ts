@@ -10,7 +10,8 @@ import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/
 import { fileDaemonFixture } from '../test/file-daemon-fixture.ts';
 
 const reference = process.argv.includes('--reference'), narrow = process.argv.includes('--narrow');
-const output = resolve(process.env.AGENTS_NATIVE_REPLIES_EVIDENCE ?? '.local/native-replies/' + (reference ? 'reference' : 'source') + (narrow ? '-narrow' : ''));
+const summaryOnly = !reference && process.argv.includes('--summary-loading');
+const output = resolve(process.env.AGENTS_NATIVE_REPLIES_EVIDENCE ?? '.local/native-replies/' + (reference ? 'reference' : summaryOnly ? 'summary' : 'source') + (narrow ? '-narrow' : ''));
 await mkdir(output, { recursive: true });
 const root = await mkdtemp('/tmp/yard-native-replies-');
 const template = join(root, 'artifact-template-report');
@@ -38,6 +39,17 @@ const answer = ['# Native reply fixture',
   '## Interactive visualization', '::codex-inline-vis{path="' + root + '/chart #1%.html" mode="wide"}',
 ].join('\n\n');
 const fake = await createFakeCodex(root);
+let summaryScans = 0;
+let releaseScan!: () => void;
+const pauseScan = () => new Promise<void>(resolve => { releaseScan = resolve; });
+let summaryScanGate = pauseScan();
+if (summaryOnly) fake.handlers.set('thread/turns/list', async params => {
+  if (params.threadId === id && params.limit === 50 && params.itemsView === 'summary') {
+    summaryScans++;
+    await summaryScanGate;
+  }
+  return fake.defaultResult('thread/turns/list', params);
+});
 fake.handlers.set('initialize', () => ({ userAgent: 'codex-tui/0.169.1 (Linux)' }));
 fake.handlers.set('getAuthStatus', () => ({ authMethod: 'apikey', authToken: null, requiresOpenaiAuth: false }));
 fake.handlers.set('account/gatewayOAuth/read', () => ({ providerId: 'fixture', providerAccountId: null, status: null, error: null }));
@@ -81,6 +93,50 @@ try {
   }
   await page.goto(route, { waitUntil: 'commit' });
   await transcript.getByRole('heading', { name: 'Native reply fixture', exact: true }).waitFor({ timeout: 60_000 });
+  if (summaryOnly) {
+    const summaryPanel = page.getByRole('complementary', { name: 'Conversation summary', exact: true });
+    const loadingOutputs = summaryPanel.getByRole('status', { name: 'Loading outputs', exact: true });
+    const loadingSources = summaryPanel.getByRole('status', { name: 'Loading conversation sources', exact: true });
+    const summaryToggle = page.getByRole('button', { name: 'Summary', exact: true });
+    const outputFile = summaryPanel.getByRole('button', { name: '成稿 #1%.docx', exact: true });
+    if (narrow) await summaryToggle.click();
+    await loadingOutputs.waitFor();
+    await loadingSources.waitFor();
+    assert.ok(await loadingOutputs.evaluate(node => node.parentElement?.tagName === 'HEADER'));
+    assert.ok(await loadingSources.evaluate(node => node.parentElement?.tagName === 'HEADER'));
+    await fake.waitFor(message => message.method === 'thread/turns/list' && message.params?.limit === 50);
+    assert.equal(summaryScans, 1);
+    await summaryPanel.screenshot({ path: join(output, 'summary-initial-loading.png') });
+    releaseScan();
+    await loadingOutputs.waitFor({ state: 'detached' });
+    await loadingSources.waitFor({ state: 'detached' });
+    await outputFile.waitFor();
+    const settledHeight = (await summaryPanel.boundingBox())?.height;
+    summaryScanGate = pauseScan();
+    await summaryToggle.click();
+    await summaryPanel.waitFor({ state: 'detached' });
+    await summaryToggle.click();
+    await fake.waitFor(message => message.method === 'thread/turns/list' && message.params?.limit === 50 &&
+      fake.calls('thread/turns/list').filter(call => call.params?.limit === 50).length >= 2);
+    assert.equal(await loadingOutputs.count(), 0);
+    assert.equal(await loadingSources.count(), 0);
+    assert.equal(await outputFile.isVisible(), true);
+    assert.equal((await summaryPanel.boundingBox())?.height, settledHeight);
+    releaseScan();
+    checks.push('Summary shares one initial scan, shows progress in the headers and keeps its height and ready files during a slow background refresh');
+  } else await verifyReplies();
+  assert.deepEqual(errors, []);
+  await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+} catch (error) {
+  report.error = String(error); await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
+  await writeFile(join(output, 'failure.html'), await page.content());
+  await page.screenshot({ path: join(output, 'failure.png') }); throw error;
+} finally {
+  await browser.close(); await app.close(); await fake.close(); await rm(root, { recursive: true, force: true });
+}
+
+async function verifyReplies() {
   const taskButton = transcript.getByRole('button', { name: /^(Use suggestion|使用建议)$/ });
   await taskButton.waitFor();
   const templateCard = transcript.getByRole('article', { name: 'Report template', exact: true });
@@ -184,13 +240,4 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     checks.push('Reload restores rendering and Outputs without horizontal page overflow');
   }
-  assert.deepEqual(errors, []);
-  await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
-  console.log(JSON.stringify(report, null, 2));
-} catch (error) {
-  report.error = String(error); await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
-  await writeFile(join(output, 'failure.html'), await page.content());
-  await page.screenshot({ path: join(output, 'failure.png') }); throw error;
-} finally {
-  await browser.close(); await app.close(); await fake.close(); await rm(root, { recursive: true, force: true });
 }

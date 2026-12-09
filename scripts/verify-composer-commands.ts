@@ -155,6 +155,8 @@ try {
   };
   await editor().waitFor({ timeout: 60000 });
   await waitFor(async () => (await editor().getAttribute('contenteditable')) === 'true', 'editor');
+  assert.equal(await editor().getAttribute('spellcheck'), 'false', 'The composer opts out of browser spellcheck');
+  checks.push('The composer disables browser spellcheck.');
   await verifyDraftHeight('Desktop composer');
   await replaceDraft('/');
   await option(skillName).waitFor();

@@ -269,7 +269,7 @@ export function mountStartupSidebar(runtime: typeof ReactRuntime, renderer: { cr
         <div className="yard-startup-window-controls" aria-hidden="true">
           {[0, 1, 2].map(key => <span key={key} className="yard-startup-skeleton yard-startup-skeleton-icon" />)}
         </div>
-        <header><img src="/brand/icon.svg" alt="" />Codex Yard
+        <header><img src="/brand/icon.svg" alt="" />Agent Yard
           <span className="yard-startup-header-actions" aria-hidden="true">
             <span className="yard-startup-skeleton yard-startup-skeleton-icon" /><span className="yard-startup-skeleton yard-startup-skeleton-icon" />
           </span>

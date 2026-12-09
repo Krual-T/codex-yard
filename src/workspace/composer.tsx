@@ -439,7 +439,7 @@ export function mountPromptEditor(mount: HTMLElement, text: string, label: strin
         'Mod-b': toggleMark(schema.marks.strong!), 'Mod-i': toggleMark(schema.marks.em!), 'Mod-e': toggleMark(schema.marks.code!),
         Tab: sinkListItem(schema.nodes.list_item!), 'Shift-Tab': liftListItem(schema.nodes.list_item!),
       }), keymap(baseKeymap)] }),
-    attributes: { enterkeyhint: 'send', ...attributes, 'aria-label': label, 'aria-multiline': 'true',
+    attributes: { enterkeyhint: 'send', spellcheck: 'false', ...attributes, 'aria-label': label, 'aria-multiline': 'true',
       'aria-placeholder': label, role: 'textbox', tabindex: '0', dir: 'auto' },
     handleDOMEvents: {
       keydown(view, event) {

@@ -1,31 +1,16 @@
 import { AtSign, ChevronDown, ChevronRight, Globe, Link, Paperclip, Search, Workflow } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
-import type { TurnSummary } from '../../lib/codex-protocol.ts';
-import { conversationSources, type ConversationSources, type SourceItemsByTurn } from './conversation-sources-model.ts';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { ConversationSources } from './conversation-sources-model.ts';
 import { McpCallOutput } from './mcp-call-output.tsx';
 import { workspacePlugins } from './sidebar-profile.tsx';
 import { WorkspaceIcon } from './workspace-icon.tsx';
 import { listComposerPlugins } from './host.ts';
 import type { PluginMention } from './output-types.ts';
 import type { PromptAttachment } from './composer-input.ts';
-import type { TurnStream } from './turn-stream.ts';
-import { SummarySection } from './summary-section.tsx';
+import { SummaryScanProgress, SummarySection } from './summary-section.tsx';
 import './conversation-sources.css';
 import './conversation-assets.css';
-import { useConversationAssets, type ConversationAssetsScope } from './use-conversation-assets.ts';
 import { FileTypeIcon } from './file-type-icon.tsx';
-
-const emptyItems: SourceItemsByTurn = new Map();
-const readEmpty = () => emptyItems;
-const noSubscription = () => () => {};
-
-export function useConversationSources(turns: readonly TurnSummary[] | undefined, stream: TurnStream | undefined, scope?: ConversationAssetsScope) {
-  const known = useSyncExternalStore(stream?.subscribe ?? noSubscription, stream?.readSources ?? readEmpty);
-  const assets = useConversationAssets(turns, stream, scope ?? { hostId: stream?.hostId ?? 'local', threadId: stream?.threadId ?? '', enabled: false });
-  return useMemo(() => scope ? { ...assets.sources, history: { loading: assets.loading, error: assets.error,
-    scannedTurns: assets.scannedTurns, totalTurns: assets.totalTurns, retry: assets.retry } } : conversationSources(turns ?? [], known),
-  [scope, assets.sources, assets.loading, assets.error, assets.scannedTurns, assets.totalTurns, assets.retry, turns, known]);
-}
 
 function moveInMenu(event: KeyboardEvent<HTMLDivElement>) {
   if (event.defaultPrevented || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
@@ -130,15 +115,16 @@ export function SourcesSummary({ data, openDetails, openFile, attach, insertPlug
 }) {
   const hasWeb = data.web.searchCount > 0 || data.web.pages.length > 0;
   const itemCount = data.integrations.length + data.files.length + Number(hasWeb);
-  if (!itemCount && !data.history?.loading && !data.history?.error) return null;
+  if (!itemCount && !data.history?.initialLoading && !data.history?.error) return null;
   return <SummarySection sectionKey="sources" title="Sources" itemCount={itemCount} className="yard-source-sources-summary"
+    status={data.history?.initialLoading && <SummaryScanProgress label="Loading conversation sources" {...data.history} />}
     actions={<SourceMenu attach={attach} cwd={cwd} insertPlugin={insertPlugin} hostId={hostId} />}>
     <ul aria-label="Sources" className="yard-source-sources-list">
       <SourcesFiles files={data.files} openFile={openFile} />
       {data.integrations.map(integration => <li key={integration.id}><Workflow size={14} aria-hidden="true" /><span>{integration.name}</span></li>)}
       {hasWeb && <li><Globe size={14} aria-hidden="true" /><span>Web search</span></li>}
     </ul>
-    <SourcesHistoryStatus history={data.history} />
+    <SourcesHistoryError history={data.history} />
     {itemCount > 0 && <button type="button" className="yard-source-sources-view" onClick={openDetails}><Workflow size={14} aria-hidden="true" />View all</button>}
   </SummarySection>;
 }
@@ -159,7 +145,8 @@ export function SourcesPanel({ data, openFile, openPage }: SourceActions & {
 }) {
   const { searchCount, queries, pages } = data.web;
   return <div className="yard-source-sources-panel">
-    <SourcesHistoryStatus history={data.history} />
+    {data.history?.initialLoading && <p className="yard-source-assets-status" role="status">Loading conversation sources…</p>}
+    <SourcesHistoryError history={data.history} />
     <ul aria-label="Sources">
       <SourcesFiles files={data.files} openFile={openFile} />
       {data.integrations.map(integration => <li key={integration.id} className="yard-source-sources-group">
@@ -190,12 +177,7 @@ export function SourcesPanel({ data, openFile, openPage }: SourceActions & {
   </div>;
 }
 
-function SourcesHistoryStatus({ history }: { history: ConversationSources['history'] }) {
-  if (!history) return null;
-  return <>
-    {history.loading && <p className="yard-source-assets-status" role="status">Loading conversation sources…
-      {history.totalTurns > 0 && ` ${history.scannedTurns}/${history.totalTurns}`}</p>}
-    {history.error && <p className="yard-source-assets-status" role="alert" title={history.error}>Couldn’t load all sources.
-      {' '}<button type="button" onClick={history.retry} disabled={history.loading}>Try again</button></p>}
-  </>;
+function SourcesHistoryError({ history }: { history: ConversationSources['history'] }) {
+  return history?.error ? <p className="yard-source-assets-status" role="alert" title={history.error}>Couldn’t load all sources.
+    {' '}<button type="button" onClick={history.retry} disabled={history.loading}>Try again</button></p> : null;
 }
