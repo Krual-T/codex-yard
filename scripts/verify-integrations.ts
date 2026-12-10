@@ -848,6 +848,14 @@ try {
       }
       assert.equal(new Set(colors).size, 4, 'Statuses should have distinct backgrounds');
       assert.equal(await toolsFolder.locator('code[aria-label="Target branch: main"]').first().innerText(), 'main');
+      const firstChange = openReview.locator('xpath=ancestor::li[contains(@class, "yard-codeup-change")][1]');
+      assert.equal(await openReview.locator('.lucide-git-branch').count(), 1);
+      assert.equal(await firstChange.getByRole('group', { name: 'Branches' }).locator('.lucide-git-branch').count(), 0);
+      assert.equal(await firstChange.locator('.yard-codeup-change-byline > :first-child').innerText(), 'He Jun');
+      const authorBox = await firstChange.getByText('He Jun', { exact: true }).boundingBox();
+      const branchBox = await firstChange.getByRole('group', { name: 'Branches' }).boundingBox();
+      const timeBox = await firstChange.locator('time').boundingBox();
+      assert.ok(authorBox && branchBox && timeBox && authorBox.x < branchBox.x && branchBox.x < timeBox.x);
       await page.screenshot({ path: join(output, 'codeup-all-desktop.png') });
       await page.getByRole('button', { name: 'Needs my review', exact: true }).click();
       await needReview.waitFor();
@@ -986,6 +994,10 @@ try {
       const narrowBranch = mergeRequests.getByText('user/chen/20261208_fix_keep_sidebar_sections_in_sync', { exact: true });
       await narrowBranch.waitFor();
       assert.equal(await narrowBranch.evaluate(el => el.scrollWidth > el.clientWidth), false);
+      const narrowChange = narrowBranch.locator('xpath=ancestor::li[contains(@class, "yard-codeup-change")][1]');
+      const narrowAuthor = await narrowChange.getByText('Chen Yun', { exact: true }).boundingBox();
+      const narrowBranches = await narrowChange.getByRole('group', { name: 'Branches' }).boundingBox();
+      assert.ok(narrowAuthor && narrowBranches && narrowBranches.y >= narrowAuthor.y + narrowAuthor.height);
       assert.equal(await codeupPage.evaluate(el => el.scrollWidth > el.clientWidth), false);
       await page.screenshot({ path: join(output, 'codeup-list-mobile.png') });
       await openReview.focus();

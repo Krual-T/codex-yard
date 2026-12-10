@@ -12,33 +12,30 @@ const states: ReadonlyMap<string, string> = new Map([
 
 function ChangeBranches({ change: { source, target } }: { change: CodeupChange }) {
   return (source || target) && <div className="yard-codeup-branches" role="group" aria-label="Branches">
-    <GitBranch size={14} aria-hidden="true" />
     {source && <code aria-label={'Source branch: ' + source} title="Source branch">{source}</code>}
     {source && target && <ArrowRight size={14} aria-hidden="true" />}
     {target && <code className="yard-codeup-target" aria-label={'Target branch: ' + target} title="Target branch">{target}</code>}
   </div>;
 }
 
-function ChangeByline({ change }: { change: CodeupChange }) {
-  const updated = Date.parse(change.updatedAt);
-  return <div className="yard-codeup-change-meta">{change.author && <span>{change.author}</span>}
-    {Number.isFinite(updated) && <time dateTime={change.updatedAt}>{dateFormat.format(updated)}</time>}</div>;
-}
-
 function ChangeRow({ change, open }: { change: CodeupChange; open(button: HTMLButtonElement): void }) {
   const key = change.draft ? 'UNDER_DEV' : change.state;
   const state = states.get(key);
+  const updated = Date.parse(change.updatedAt);
   return <li className="yard-codeup-change">
     <div className="yard-codeup-change-details">
       <div className="yard-codeup-change-title">
         <button type="button" onClick={event => open(event.currentTarget)}>
-          <ChevronRight size={14} aria-hidden="true" /><span>{change.title}</span>
+          <GitBranch size={14} aria-hidden="true" /><span>{change.title}</span>
         </button>
         {state && <span className="yard-codeup-state" data-state={key}>{state}</span>}
       </div>
-      <ChangeBranches change={change} />
+      {(change.author || change.source || change.target) && <div className="yard-codeup-change-byline">
+        {change.author && <span className="yard-codeup-change-author">{change.author}</span>}
+        <ChangeBranches change={change} />
+      </div>}
     </div>
-    <ChangeByline change={change} />
+    {Number.isFinite(updated) && <time className="yard-codeup-change-time" dateTime={change.updatedAt}>{dateFormat.format(updated)}</time>}
     {change.url && <a href={change.url} target="_blank" rel="noreferrer" aria-label={'Open in Codeup: ' + change.title} title="Open in Codeup">
       <ExternalLink size={15} aria-hidden="true" />
     </a>}
