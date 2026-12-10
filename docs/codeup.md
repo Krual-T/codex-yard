@@ -25,8 +25,17 @@ creators by name, give the token read-only **Organization Management /
 Organization Members** access. **Needs my review** shows open
 requests assigned to you, excluding drafts and requests you have already
 reviewed. **Opened by me** shows open requests you authored, including drafts.
-Each repository has a collapsible folder. **Load more merge requests** adds
-results to their folders; folder counts reflect the requests loaded so far.
+Code groups and repositories can be collapsed separately. Yard uses the group
+path in Codeup's merge-request links and leaves the configured organization ID
+out of the tree. **Load more merge requests** adds results to their groups and
+repositories; counts reflect the requests loaded so far. Each row shows the
+source and target branches and a labeled status.
+
+The page header can show the organization name via
+[ListOrganizations](https://help.aliyun.com/zh/yunxiao/developer-reference/listorganizations)
+when the token already has optional read-only **Organization Management /
+Organization** access. Without this permission, the header omits the name and
+the list still works.
 Select a request title to open its review page. **Conversation** shows the
 rendered description, published comments, and reviewers. **Commits** and
 **Checks** show the commits and CI results for the request. **Files changed**

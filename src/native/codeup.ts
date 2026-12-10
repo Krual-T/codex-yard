@@ -40,7 +40,7 @@ function changeLink(value: unknown) {
   } catch {}
 }
 
-function normalize(item: unknown, view: CodeupView, userId: string): CodeupChange | undefined {
+function normalize(item: unknown, view: CodeupView, userId: string, organizationId: string): CodeupChange | undefined {
   const value = record(item);
   const title = text(value.title).slice(0, 500);
   if (!title || typeof value.projectId !== 'number' || !validPage(value.projectId) ||
@@ -61,7 +61,11 @@ function normalize(item: unknown, view: CodeupView, userId: string): CodeupChang
   let repository = 'Repository #' + value.projectId;
   const path = url?.pathname.match(/^\/(.+)\/(?:change|merge_request|merge_requests)\/[^/]+\/?$/)?.[1];
   if (path) {
-    try { repository = decodeURIComponent(path).slice(0, 240); } catch {}
+    try {
+      const segments = decodeURIComponent(path).split('/').filter(Boolean);
+      if (segments[0] === organizationId) segments.shift();
+      if (segments.length) repository = segments.join('/').slice(0, 240);
+    } catch {}
   }
   return { id: value.projectId + ':' + value.localId, title, repository,
     source: text(value.sourceBranch).slice(0, 240), target: text(value.targetBranch).slice(0, 240),
@@ -226,6 +230,7 @@ async function credentials(request: IncomingMessage) {
 export async function createCodeup({ dataDir, fetch: fetcher = fetch, now = Date.now }: { dataDir: string; fetch?: typeof fetch; now?: () => number }) {
   const file = join(dataDir, 'codeup-connection.json');
   const lists = new IntegrationReadCache<CodeupChanges>(32, 20_000, now);
+  const organizations = new IntegrationReadCache<string | null>(1, 300_000, now);
   let connection: Connection | null = null;
   let rejected: Connection | undefined;
   try {
@@ -257,6 +262,7 @@ export async function createCodeup({ dataDir, fetch: fetcher = fetch, now = Date
     connection = next;
     rejected = undefined;
     lists.clear();
+    organizations.clear();
   }
 
   function status(): CodeupStatus {
@@ -302,9 +308,30 @@ export async function createCodeup({ dataDir, fetch: fetcher = fetch, now = Date
     if (!Array.isArray(body)) throw new CodeupError('unavailable', 502);
     const next = Number(headers.get('x-next-page'));
     const hasNext = next === page + 1 || Number(headers.get('x-total-pages')) > page;
-    const items = body.slice(0, pageSize).map(value => normalize(value, view, current.userId))
+    const items = body.slice(0, pageSize).map(value => normalize(value, view, current.userId, current.account.organizationId))
       .filter((value): value is CodeupChange => value !== undefined);
     return { items, ...(hasNext && validPage(page + 1) ? { nextPage: page + 1 } : {}) };
+  }
+
+  async function organizationName(current: ActiveConnection) {
+    const { organizationId } = current.account;
+    try {
+      for (let page = 1; page <= 3; page++) {
+        const { body, headers } = await get('/platform/organizations?' + new URLSearchParams({
+          page: String(page), perPage: '100',
+        }), current.token);
+        if (!Array.isArray(body)) break;
+        const organization = body.map(record).find(entry => entry.id === organizationId);
+        if (organization) {
+          const name = text(organization.name).slice(0, 180);
+          return name && name !== organizationId ? name : null;
+        }
+        if (Number(headers.get('x-next-page')) !== page + 1) break;
+      }
+    } catch {
+      // The optional organization scope must not invalidate merge-request access.
+    }
+    return null;
   }
 
   async function readConnected<T>(read: (current: ActiveConnection) => Promise<T>) {
@@ -354,6 +381,11 @@ export async function createCodeup({ dataDir, fetch: fetcher = fetch, now = Date
           }
         });
         json(response, 200, status()); return;
+      }
+      if (path === '/api/codeup/organization' && request.method === 'GET') {
+        const name = await readConnected(current =>
+          organizations.read(current.account.organizationId, false, () => organizationName(current)));
+        json(response, 200, { name }); return;
       }
       if (path === '/api/codeup/changes' && request.method === 'GET') {
         const view = url.searchParams.get('view') ?? 'all';

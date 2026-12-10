@@ -180,6 +180,7 @@ const codeupFetch: typeof fetch = async (input, init) => {
   assert.equal(url.origin, 'https://openapi-rdc.aliyuncs.com');
   if (new Headers(init?.headers).get('x-yunxiao-token') !== token || codeupRevoked) return new Response(null, { status: 403 });
   if (url.pathname === '/oapi/v1/platform/user') return Response.json({ id: userId, name: 'Lin Xiaoyu' });
+  if (url.pathname === '/oapi/v1/platform/organizations') return Response.json([{ id: organizationId, name: 'Research Studio' }]);
   if (url.pathname === '/oapi/v1/platform/organizations/' + organizationId + '/members:search') {
     assert.equal(init?.method, 'POST');
     const { query } = JSON.parse(String(init?.body));
@@ -250,7 +251,7 @@ const codeupFetch: typeof fetch = async (input, init) => {
   const entry = (localId: number, repo: string, title: string, branch: string, author: { userId: string; name: string }) => ({
     localId, projectId: repo === 'yard' ? 18 : 19, title, author, sourceBranch: branch, targetBranch: 'main',
     updatedAt: new Date((startOfDay + 32400 - localId * 120) * 1000).toISOString(), createdAt: '2026-12-01T03:05:00Z',
-    detailUrl: 'https://codeup.aliyun.com/' + organizationId + '/' + repo + '/change/' + localId,
+    detailUrl: 'https://codeup.aliyun.com/' + organizationId + '/platform/' + repo + '/change/' + localId,
     state: 'UNDER_REVIEW', reviewers: [{ userId, hasReviewed: false }],
   });
   const lin = { userId, name: 'Lin Xiaoyu' }, he = { userId: 'another-user', name: 'He Jun' }, chen = { userId: 'other-user', name: 'Chen Yun' };
@@ -266,7 +267,7 @@ const codeupFetch: typeof fetch = async (input, init) => {
     const closed = { ...entry(14, 'yard', 'Close the old sidebar experiment', 'exp/sidebar', he), state: 'CLOSED', reviewers: [] };
     const open = [
       entry(7, 'yard', 'Make worktree search faster', 'fix/worktree-search', he),
-      entry(8, 'tools', 'Keep sidebar sections in sync', 'fix/sidebar-sync', chen),
+      { ...entry(8, 'tools', 'Keep sidebar sections in sync', 'user/chen/20261208_fix_keep_sidebar_sections_in_sync', chen), state: 'TO_BE_MERGED' },
       { ...entry(9, 'yard', 'Already reviewed', 'fix/keyboard-nav', he), reviewers: [{ userId, hasReviewed: true }] },
       entry(11, 'yard', 'Add workspace health check', 'feat/workspace-health', lin),
     ];
@@ -775,14 +776,26 @@ try {
         readDelayMs = 0;
       }
       const loadMore = codeupPage.getByRole('button', { name: 'Load more merge requests', exact: true });
-      const yardFolder = mergeRequests.locator('details').filter({ has: page.locator('summary').getByText('example-workspace/yard', { exact: true }) });
-      const toolsFolder = mergeRequests.locator('details').filter({ has: page.locator('summary').getByText('example-workspace/tools', { exact: true }) });
+      const platform = mergeRequests.locator('.yard-codeup-group').filter({ has: page.locator('summary').getByText('platform', { exact: true }) });
+      const platformSummary = platform.locator(':scope > summary');
+      const findRepository = (name: string) => platform.locator('.yard-codeup-repository').filter({ has: page.locator('summary').getByText(name, { exact: true }) });
+      const yardFolder = findRepository('yard');
+      const toolsFolder = findRepository('tools');
+      await codeupPage.getByText('Research Studio', { exact: true }).waitFor();
+      assert.ok(!(await mergeRequests.innerText()).includes(organizationId));
+      assert.equal(await platform.locator('.yard-codeup-repository').count(), 2);
+      assert.equal(await platformSummary.locator('small').innerText(), '4');
+      await platformSummary.press('Space');
+      await needReview.waitFor({ state: 'hidden' });
+      await platformSummary.press('Enter');
+      await needReview.waitFor();
       assert.equal(await yardFolder.getByRole('listitem').count(), 3);
       assert.equal(await toolsFolder.getByRole('listitem').count(), 1);
       await yardFolder.locator('summary').press('Space');
       await needReview.waitFor({ state: 'hidden' });
       await loadMore.click();
       await yardFolder.locator('summary').getByText('4', { exact: true }).waitFor();
+      assert.equal(await platformSummary.locator('small').innerText(), '5');
       assert.equal(await yardFolder.getAttribute('open'), null);
       await yardFolder.locator('summary').press('Enter');
       await yardFolder.getByRole('button', { name: 'Preview file attachments', exact: true }).waitFor();
@@ -808,12 +821,20 @@ try {
       assert.equal(await statusFilter.inputValue(), 'opened');
       await statusFilter.selectOption('');
       await page.getByText('Already reviewed', { exact: true }).waitFor();
+      const stateTag = (state: string) => mergeRequests.locator('.yard-codeup-state[data-state="' + state + '"]').first();
+      const colors = [];
+      for (const state of ['UNDER_REVIEW', 'TO_BE_MERGED', 'MERGED', 'CLOSED']) {
+        await stateTag(state).waitFor();
+        colors.push(await stateTag(state).evaluate(tag => getComputedStyle(tag).backgroundColor));
+      }
+      assert.equal(new Set(colors).size, 4, 'Statuses should have distinct backgrounds');
+      assert.equal(await toolsFolder.locator('code[aria-label="Target branch: main"]').first().innerText(), 'main');
       await page.screenshot({ path: join(output, 'codeup-all-desktop.png') });
       await page.getByRole('button', { name: 'Needs my review', exact: true }).click();
       await needReview.waitFor();
       assert.equal(await page.getByText('Already reviewed', { exact: true }).count(), 0);
       checks.push('Codeup defaults to open requests by all authors, filters by organization member and status together, and appends later requests into collapsible repository folders');
-      const providerUrl = 'https://codeup.aliyun.com/example-workspace/yard/change/7';
+      const providerUrl = 'https://codeup.aliyun.com/example-workspace/platform/yard/change/7';
       assert.equal(await mergeRequests.getByRole('link', { name: 'Open in Codeup: Make worktree search faster', exact: true }).getAttribute('href'), providerUrl);
       const changedFiles = requestDetails.getByRole('tab', { name: /^Files changed/ });
       const conversation = requestDetails.getByRole('tab', { name: /^Conversation/ });
@@ -934,6 +955,11 @@ try {
       await page.goto(app.url + '/codeup');
       await codeupHeading.waitFor();
       await needReview.waitFor();
+      const narrowBranch = mergeRequests.getByText('user/chen/20261208_fix_keep_sidebar_sections_in_sync', { exact: true });
+      await narrowBranch.waitFor();
+      assert.equal(await narrowBranch.evaluate(el => el.scrollWidth > el.clientWidth), false);
+      assert.equal(await codeupPage.evaluate(el => el.scrollWidth > el.clientWidth), false);
+      await page.screenshot({ path: join(output, 'codeup-list-mobile.png') });
       await openReview.focus();
       const listTop = await codeupPage.evaluate(el => { el.scrollTop = 80; return el.scrollTop; });
       assert.ok(listTop > 0, 'Narrow fixture must scroll independently of the app shell');

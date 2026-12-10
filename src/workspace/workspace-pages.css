@@ -30,6 +30,11 @@
 .yard-integration-page > header { flex-wrap:wrap; gap:8px 16px; margin-bottom:16px; }
 .yard-integration-page > header, .yard-integration-content { max-width:920px; margin-inline:auto; }
 .yard-integration-context { color:var(--color-text-secondary); overflow-wrap:anywhere; }
+.yard-codeup-heading { min-width:0; }
+.yard-codeup-heading h1 { overflow-wrap:anywhere; }
+.yard-codeup-heading h1 svg,.yard-codeup-organization svg { flex:none; }
+.yard-codeup-organization { display:flex; align-items:center; gap:6px; margin-top:6px;
+  color:var(--color-text-secondary); font-size:13px; overflow-wrap:anywhere; }
 .yard-page-segments { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--color-border-light); border-radius:8px; }
 .yard-workspace-page .yard-page-segments button { min-height:30px; padding:4px 10px; border:0; border-radius:5px; background:transparent; font-weight:550; }
 .yard-workspace-page .yard-page-segments button[aria-pressed="true"] { background:var(--color-background-primary-ghost-hover); }
@@ -170,20 +175,27 @@
   text-align:start; white-space:normal; overflow-wrap:anywhere; border-color:transparent; }
 .yard-codeup-author-picker li small { color:var(--color-text-secondary); overflow-wrap:anywhere; }
 .yard-workspace-page .yard-integration-refresh { width:34px; padding:0; }
-.yard-feishu-tasks,.yard-codeup-repositories { list-style:none; margin:0; padding:0; border-top:1px solid var(--color-border-light); }
-.yard-codeup-repository { border-bottom:1px solid var(--color-border-light); }
-.yard-codeup-repository > summary { display:flex; align-items:center; gap:8px; min-height:44px; padding:7px 6px;
-  cursor:pointer; font-weight:600; overflow-wrap:anywhere; }
-.yard-codeup-repository > summary::-webkit-details-marker { display:none; }
-.yard-codeup-repository > summary:hover { background:var(--color-background-primary-ghost-hover); }
-.yard-codeup-repository > summary:focus-visible { outline:2px solid var(--color-text-primary); outline-offset:-2px; }
-.yard-codeup-repository > summary > svg { flex:none; color:var(--color-text-secondary); }
-.yard-codeup-repository > summary > span { min-width:0; }
-.yard-codeup-repository > summary > small { margin-inline-start:auto; color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
-.yard-codeup-repository[open] > summary > .yard-codeup-repository-chevron { transform:rotate(90deg); }
-.yard-codeup-repository[open] > summary > .yard-codeup-folder-closed,
-.yard-codeup-repository:not([open]) > summary > .yard-codeup-folder-open { display:none; }
-.yard-codeup-changes { list-style:none; margin:0 0 0 22px; margin-inline:22px 0; padding:0; border-inline-start:1px solid var(--color-border-light); }
+.yard-feishu-tasks { list-style:none; margin:0; padding:0; border-top:1px solid var(--color-border-light); }
+.yard-codeup-tree,.yard-codeup-changes { list-style:none; margin:0; padding:0; }
+.yard-codeup-tree { --tree-inset:20px; }
+.yard-codeup-tree[aria-label] { display:grid; gap:12px; }
+.yard-codeup-group > .yard-codeup-tree { margin-inline-start:var(--tree-inset); padding-inline-start:6px;
+  border-inline-start:1px solid var(--color-border-light); }
+.yard-codeup-tree details > summary { display:flex; align-items:center; gap:8px; min-height:44px; padding:7px 10px;
+  cursor:pointer; overflow-wrap:anywhere; }
+.yard-codeup-group > summary { font-weight:650; border-radius:6px; background:var(--color-background-primary-ghost-hover); }
+.yard-codeup-repository > summary { font-weight:600; border-bottom:1px solid var(--color-border-light); }
+.yard-codeup-tree details > summary::-webkit-details-marker { display:none; }
+.yard-codeup-tree details > summary:hover { box-shadow:inset 0 0 0 1px var(--color-border-heavy); }
+.yard-codeup-tree details > summary:focus-visible { outline-offset:-2px; }
+.yard-codeup-tree summary > svg { flex:none; color:var(--color-text-secondary); }
+.yard-codeup-tree summary > span { min-width:0; }
+.yard-codeup-tree summary > small { margin-inline-start:auto; color:var(--color-text-secondary); font-size:12px;
+  font-variant-numeric:tabular-nums; }
+.yard-codeup-tree details[open] > summary > .yard-codeup-tree-chevron { transform:rotate(90deg); }
+.yard-codeup-group[open] > summary > .yard-codeup-folder-closed,
+.yard-codeup-group:not([open]) > summary > .yard-codeup-folder-open { display:none; }
+.yard-codeup-changes { margin-inline-start:var(--tree-inset); }
 .yard-codeup-load-more { display:flex; justify-content:flex-end; margin-top:14px; }
 .yard-feishu-task { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,144px) auto; align-items:center; gap:4px 18px;
   padding:10px 6px; min-height:62px; border-bottom:1px solid var(--color-border-light); overflow-wrap:anywhere; }
@@ -191,16 +203,24 @@
 .yard-feishu-task-due { display:grid; gap:2px; color:var(--color-text-secondary); font-size:12px; }
 .yard-feishu-task-due[data-overdue] strong { color:var(--color-text-danger,#c33); }
 .yard-codeup-change { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,140px) auto; align-items:center; gap:8px 18px;
-  min-height:64px; padding:8px 6px 8px 10px; border-top:1px solid var(--color-border-light); }
-.yard-codeup-change-details { display:grid; gap:2px; overflow-wrap:anywhere; }
-.yard-codeup-change-title { display:flex; align-items:center; gap:8px; }
+  min-height:64px; padding:8px 6px 8px 10px; border-bottom:1px solid var(--color-border-light); }
+.yard-codeup-change-details { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.yard-codeup-change-title { display:flex; align-items:center; flex-wrap:wrap; gap:2px 8px; }
 .yard-codeup-change-title svg { flex:none; }
 .yard-workspace-page .yard-codeup-change-title button { min-width:0; min-height:30px; padding:2px 5px; margin-inline-start:-5px;
   justify-content:flex-start; border:0; background:transparent; font-weight:600; text-align:start; white-space:normal; overflow-wrap:anywhere; }
 .yard-codeup-change-meta,.yard-codeup-branches { color:var(--color-text-secondary); font-size:12px; }
-.yard-codeup-branches { display:flex; align-items:center; flex-wrap:wrap; gap:5px; padding-top:2px; }
-.yard-codeup-branches > code { overflow-wrap:anywhere; }
-.yard-codeup-draft { color:var(--color-text-secondary); font-size:12px; font-weight:400; }
+.yard-codeup-branches { display:flex; align-items:center; gap:6px; }
+.yard-codeup-branches > svg { flex:none; }
+.yard-codeup-branches > code { min-width:0; padding:2px 6px; border-radius:4px; background:var(--color-background-primary-ghost-hover);
+  color:var(--color-text-primary); overflow-wrap:anywhere; }
+.yard-codeup-branches > .yard-codeup-target { background:light-dark(#e5efff,#1c3450); color:light-dark(#164783,#bbd9ff); font-weight:600; }
+.yard-codeup-state { padding:2px 7px; border-radius:4px; font-size:12px; font-weight:550; line-height:1.4;
+  color:light-dark(#465264,#c4cedc); background:light-dark(#edf0f4,#2d3641); }
+.yard-codeup-state[data-state="UNDER_REVIEW"] { color:light-dark(#784405,#ffd18c); background:light-dark(#fff0d8,#453017); }
+.yard-codeup-state[data-state="TO_BE_MERGED"] { color:light-dark(#145835,#9ce3bb); background:light-dark(#e2f5e9,#1d3c2d); }
+.yard-codeup-state[data-state="MERGED"] { color:light-dark(#593594,#d8c2ff); background:light-dark(#efe6ff,#382957); }
+.yard-codeup-state[data-state="CLOSED"] { color:light-dark(#9d322c,#ffb7b2); background:light-dark(#fbe8e6,#4c2727); }
 .yard-codeup-change-meta { display:grid; justify-items:end; gap:3px; text-align:end; overflow-wrap:anywhere; }
 .yard-integration-pagination { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:14px; font-size:12px; }
 .yard-workspace-page .yard-integration-pagination button { width:34px; padding:0; }
@@ -208,6 +228,8 @@
 .yard-codeup-connect label { display:grid; gap:4px; }
 .yard-codeup-connect a { display:inline-flex; align-items:center; gap:5px; justify-self:start; font-size:12px; color:var(--app-color-text-accent); }
 @media(max-width:480px) {
+  .yard-codeup-tree { --tree-inset:10px; }
+  .yard-codeup-tree details > summary { padding-inline:6px; }
   .yard-feishu-views { gap:10px; }
   .yard-feishu-page .yard-feishu-views button { gap:4px; }
   .yard-feishu-search-results li > a { width:40px; height:40px; }

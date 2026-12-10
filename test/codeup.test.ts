@@ -14,6 +14,7 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
   let calls = 0, now = 0, holdList = false;
   let resultStatus = 200;
   let authorSearchStatus = 200;
+  let organizationStatus = 200;
   let changeStatus = 200, compareStatus = 200, withTarget = true, bigComparison = false;
   const baseCommit = 'a'.repeat(40), headCommit = 'b'.repeat(40);
   const oldBlob = 'c'.repeat(40), newBlob = 'd'.repeat(40);
@@ -26,6 +27,12 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
     assert.equal(init?.redirect, 'error');
     if (token !== 'pt-fixture') return Response.json({ error: token }, { status: 401 });
     if (url.pathname === '/oapi/v1/platform/user') return Response.json({ id: 'codeup-test-user', name: 'Test Account', email: 'private@example.com' });
+    if (url.pathname === '/oapi/v1/platform/organizations') {
+      if (organizationStatus !== 200) return new Response(null, { status: organizationStatus });
+      return url.searchParams.get('page') === '1'
+        ? Response.json([{ id: 'other-organization', name: 'Other Organization' }], { headers: { 'x-next-page': '2' } })
+        : Response.json([{ id: 'test-organization', name: 'Research Studio', description: 'Private metadata' }]);
+    }
     if (url.pathname === '/oapi/v1/platform/organizations/test-organization/members:search') {
       assert.equal(init?.method, 'POST');
       assert.deepEqual(JSON.parse(String(init?.body)), { query: 'colleague', perPage: 20, statuses: ['UNDELETED'] });
@@ -156,6 +163,10 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
 
   handle = await createCodeup({ dataDir, fetch: provider, now: () => now });
   assert.deepEqual(await (await request('status')).json(), connected);
+  const beforeOrganization = calls;
+  assert.deepEqual(await (await request('organization')).json(), { name: 'Research Studio' });
+  assert.deepEqual(await (await request('organization')).json(), { name: 'Research Studio' });
+  assert.equal(calls, beforeOrganization + 2);
   const all = await (await request('changes')).json();
   assert.equal(all.nextPage, 2);
   assert.deepEqual(all.items.map(({ id, state, draft }: { id: string; state: string; draft: boolean }) => [id, state, draft]),
@@ -191,7 +202,7 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
   assert.deepEqual(await (await request('status')).json(), connected);
   assert.deepEqual(await (await request('changes?view=review')).json(), { items: [], nextPage: 2 });
   assert.deepEqual(await (await request('changes?view=review&page=2')).json(), { items: [{
-    id: '3:37', title: 'Improve keyboard shortcuts', repository: 'test-organization/yard',
+    id: '3:37', title: 'Improve keyboard shortcuts', repository: 'yard',
     source: 'work/shortcuts', target: 'main', author: 'Reviewer colleague', authorId: 'someone-else', updatedAt: '2026-12-04T08:00:00Z', draft: false,
     url: 'https://codeup.aliyun.com/test-organization/yard/change/37', state: 'UNDER_REVIEW',
   }] });
@@ -199,6 +210,7 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
   assert.equal(opened.items.length, 1);
   assert.equal(opened.items[0].draft, true);
   assert.equal(opened.items[0].url, undefined);
+  assert.equal(opened.items[0].repository, 'Repository #3');
   assert.equal((await request('changes?view=review&page=-1')).status, 400);
   assert.equal((await request('changes?view=unknown')).status, 400);
   const beforeInvalid = calls;
@@ -256,6 +268,11 @@ test('Codeup validates and privately persists a read-only PAT, filters changes a
   assert.equal(JSON.parse(await readFile(stored, 'utf8')).token, null);
   resultStatus = 200;
   assert.deepEqual(await (await bind('test-organization', 'pt-fixture')).json(), connected);
+  organizationStatus = 403;
+  assert.deepEqual(await (await request('organization')).json(), { name: null });
+  assert.deepEqual(await (await request('status')).json(), connected);
+  assert.equal((await request('changes')).status, 200);
+  assert.equal(JSON.parse(await readFile(stored, 'utf8')).token, 'pt-fixture');
   assert.deepEqual(await (await request('connection', { method: 'DELETE' })).json(), disconnected);
   await assert.rejects(stat(stored), { code: 'ENOENT' });
 });

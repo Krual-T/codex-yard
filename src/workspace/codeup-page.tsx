@@ -1,6 +1,6 @@
-import { ArrowRight, ChevronRight, ExternalLink, Folder, FolderOpen, GitPullRequest, Link, RefreshCw, Search, UserRound } from 'lucide-react';
+import { ArrowRight, Book, Building2, ChevronRight, ExternalLink, Folder, FolderOpen, GitBranch, GitPullRequest, Link, RefreshCw, Search, UserRound } from 'lucide-react';
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { CodeupAuthor, CodeupChange, CodeupChanges, CodeupStateFilter, CodeupView } from '../../lib/codeup.ts';
+import type { CodeupAccount, CodeupAuthor, CodeupChange, CodeupChanges, CodeupStateFilter, CodeupView } from '../../lib/codeup.ts';
 import { CodeupRequestError, codeupSettingsRoute, readCodeup, useCodeup } from './codeup-connection.tsx';
 import ChangeReview from './codeup-review.tsx';
 import { failureText, PageDialog, PageError, usePageData } from './page-controls.tsx';
@@ -11,8 +11,11 @@ const states: ReadonlyMap<string, string> = new Map([
 ]);
 
 function ChangeBranches({ change: { source, target } }: { change: CodeupChange }) {
-  return (source || target) && <div className="yard-codeup-branches">
-    <code>{source}</code>{source && target && <ArrowRight size={12} aria-label="into" />}<code>{target}</code>
+  return (source || target) && <div className="yard-codeup-branches" role="group" aria-label="Branches">
+    <GitBranch size={14} aria-hidden="true" />
+    {source && <code aria-label={'Source branch: ' + source} title="Source branch">{source}</code>}
+    {source && target && <ArrowRight size={14} aria-hidden="true" />}
+    {target && <code className="yard-codeup-target" aria-label={'Target branch: ' + target} title="Target branch">{target}</code>}
   </div>;
 }
 
@@ -22,15 +25,16 @@ function ChangeByline({ change }: { change: CodeupChange }) {
     {Number.isFinite(updated) && <time dateTime={change.updatedAt}>{dateFormat.format(updated)}</time>}</div>;
 }
 
-function ChangeRow({ change, showState, open }: { change: CodeupChange; showState: boolean; open(button: HTMLButtonElement): void }) {
-  const state = change.draft ? 'Draft' : showState ? states.get(change.state) : undefined;
+function ChangeRow({ change, open }: { change: CodeupChange; open(button: HTMLButtonElement): void }) {
+  const key = change.draft ? 'UNDER_DEV' : change.state;
+  const state = states.get(key);
   return <li className="yard-codeup-change">
     <div className="yard-codeup-change-details">
       <div className="yard-codeup-change-title">
         <button type="button" onClick={event => open(event.currentTarget)}>
           <ChevronRight size={14} aria-hidden="true" /><span>{change.title}</span>
         </button>
-        {state && <span className="yard-codeup-draft">{state}</span>}
+        {state && <span className="yard-codeup-state" data-state={key}>{state}</span>}
       </div>
       <ChangeBranches change={change} />
     </div>
@@ -82,10 +86,76 @@ function ChooseAuthor({ changes, choose, close }: {
   </PageDialog>;
 }
 
+type RepositoryNode = { label: string } & (
+  { kind: 'group'; count: number; children: Map<string, RepositoryNode> } |
+  { kind: 'repository'; items: CodeupChange[] }
+);
+
+function repositoryTree(items: CodeupChange[]) {
+  const repositories = new Map<string, { path: string; items: CodeupChange[] }>();
+  const seen = new Set<string>();
+  for (const change of items) {
+    if (seen.has(change.id)) continue;
+    seen.add(change.id);
+    // Codeup IDs are projectId:localId; the display path may be missing or change.
+    const projectId = change.id.split(':', 1)[0];
+    const repository = repositories.get(projectId);
+    if (repository) {
+      if (repository.path === 'Repository #' + projectId) repository.path = change.repository;
+      repository.items.push(change);
+    } else repositories.set(projectId, { path: change.repository, items: [change] });
+  }
+
+  const root = new Map<string, RepositoryNode>();
+  for (const [id, { path, items: changes }] of repositories) {
+    const segments = path.split('/');
+    const label = segments.pop() || 'Repository #' + id;
+    let children = root;
+    for (const segment of segments) {
+      const key = 'group:' + segment;
+      const existing = children.get(key);
+      const group = existing?.kind === 'group' ? existing
+        : { kind: 'group' as const, label: segment, count: 0, children: new Map<string, RepositoryNode>() };
+      children.set(key, group);
+      group.count += changes.length;
+      children = group.children;
+    }
+    children.set('repo:' + id, { kind: 'repository', label, items: changes });
+  }
+  return root;
+}
+
+type OpenChange = (change: CodeupChange, button: HTMLButtonElement) => void;
+
+function RepositoryTree({ nodes, open, root = false }: { nodes: Map<string, RepositoryNode>; open: OpenChange; root?: boolean }) {
+  return <ul className="yard-codeup-tree" aria-label={root ? 'Merge requests' : undefined}>
+    {Array.from(nodes, ([key, node]) => {
+      const isGroup = node.kind === 'group';
+      const count = isGroup ? node.count : node.items.length;
+      return <li key={key}>
+        <details className={isGroup ? 'yard-codeup-group' : 'yard-codeup-repository'} open>
+          <summary>
+            <ChevronRight className="yard-codeup-tree-chevron" size={14} aria-hidden="true" />
+            {isGroup ? <>
+              <Folder className="yard-codeup-folder-closed" size={17} aria-hidden="true" />
+              <FolderOpen className="yard-codeup-folder-open" size={17} aria-hidden="true" />
+            </> : <Book size={16} aria-hidden="true" />}
+            <span>{node.label}</span>
+            <small title={count + ' loaded merge requests'} aria-label={count + ' loaded merge requests'}>{count}</small>
+          </summary>
+          {isGroup ? <RepositoryTree nodes={node.children} open={open} />
+            : <ul className="yard-codeup-changes">{node.items.map(change =>
+              <ChangeRow key={change.id} change={change} open={button => open(change, button)} />)}</ul>}
+        </details>
+      </li>;
+    })}
+  </ul>;
+}
+
 function RepositoryFolders({ initial, readMore, open, view }: {
   initial: CodeupChanges;
   readMore(page: number): Promise<CodeupChanges>;
-  open(change: CodeupChange, button: HTMLButtonElement): void;
+  open: OpenChange;
   view: CodeupView;
 }) {
   const [result, setResult] = useState(initial);
@@ -105,39 +175,9 @@ function RepositoryFolders({ initial, readMore, open, view }: {
       setLoading(false);
     }
   };
-  const repositories = new Map<string, { label: string; items: CodeupChange[] }>();
-  const seen = new Set<string>();
-  for (const change of items) {
-    if (seen.has(change.id)) continue;
-    seen.add(change.id);
-    // Codeup IDs are projectId:localId; the display path may be missing or change.
-    const projectId = change.id.split(':', 1)[0];
-    const repository = repositories.get(projectId);
-    if (!repository) {
-      repositories.set(projectId, { label: change.repository, items: [change] });
-    } else {
-      if (repository.label === 'Repository #' + projectId) repository.label = change.repository;
-      repository.items.push(change);
-    }
-  }
+  const tree = repositoryTree(items);
   return <>
-    {repositories.size > 0 ? <ul className="yard-codeup-repositories" aria-label="Merge requests">
-      {Array.from(repositories, ([id, repository]) => <li key={id}>
-        <details className="yard-codeup-repository" open>
-          <summary>
-            <ChevronRight className="yard-codeup-repository-chevron" size={14} aria-hidden="true" />
-            <Folder className="yard-codeup-folder-closed" size={17} aria-hidden="true" />
-            <FolderOpen className="yard-codeup-folder-open" size={17} aria-hidden="true" />
-            <span>{repository.label}</span>
-            <small aria-label={repository.items.length + ' loaded merge requests'}>{repository.items.length}</small>
-          </summary>
-          <ul className="yard-codeup-changes">
-            {repository.items.map(change =>
-              <ChangeRow key={change.id} change={change} showState={view === 'all'} open={button => open(change, button)} />)}
-          </ul>
-        </details>
-      </li>)}
-    </ul> : <p>{nextPage ? 'No matching merge requests loaded yet.'
+    {tree.size > 0 ? <RepositoryTree nodes={tree} open={open} root /> : <p>{nextPage ? 'No matching merge requests loaded yet.'
       : view === 'review' ? 'No merge requests need your review.' : view === 'opened'
         ? 'You have no open merge requests.' : 'No merge requests match this filter.'}</p>}
     <PageError error={error} />
@@ -221,13 +261,26 @@ function ChangeRequests({ scrollRef }: { scrollRef: RefObject<HTMLElement | null
   </>;
 }
 
+const readOrganization = () => readCodeup<{ name: string | null }>('organization');
+
+function CodeupHeading({ account }: { account?: CodeupAccount }) {
+  const { value } = usePageData(account ? readOrganization : noOrganization);
+  return <header>
+    <div className="yard-codeup-heading">
+      <h1><GitPullRequest size={21} aria-hidden="true" />Codeup merge requests</h1>
+      {value?.name && <span className="yard-codeup-organization"><Building2 size={14} aria-hidden="true" />{value.name}</span>}
+    </div>
+    {account && <span className="yard-integration-context" title="Signed-in account">{account.name}</span>}
+  </header>;
+}
+const noOrganization = () => Promise.resolve({ name: null });
+
 export default function CodeupPage({ navigate }: { navigate(route: string): void }) {
   const { status, error, reload } = useCodeup();
   const scrollRef = useRef<HTMLElement>(null);
   return <article ref={scrollRef} className="yard-workspace-page yard-integration-page" aria-label="Codeup merge requests">
-    <header><h1><GitPullRequest size={21} aria-hidden="true" />Codeup merge requests</h1>
-      {status && 'account' in status && <span className="yard-integration-context">{status.account.name}</span>}
-    </header>
+    <CodeupHeading key={status && 'account' in status ? status.state + ':' + status.account.organizationId + ':' + status.account.name : undefined}
+      account={status?.state === 'connected' ? status.account : undefined} />
     {!status ? error ? <PageError error={error} retry={() => { void reload(); }} /> : <p role="status">Checking connection...</p>
       : status.state === 'connected' ? <ChangeRequests key={status.account.organizationId + ':' + status.account.name} scrollRef={scrollRef} />
       : <section className="yard-page-section yard-integration-content">
