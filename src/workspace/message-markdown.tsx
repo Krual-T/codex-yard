@@ -1,5 +1,5 @@
 import { decodeHTML } from 'entities';
-import { CodeXml, WrapText } from 'lucide-react';
+import { CodeXml, CornerDownRight, WrapText } from 'lucide-react';
 import { Lexer, type Token, type Tokens } from 'marked';
 import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -23,6 +23,7 @@ export const WorkspaceOutputLinks = createContext<{ cwd: string; hostId?: string
   appendPrompt?(text: string): void;
   openImages?(images: readonly EditableImage[], selectedId: string): void } | null>(null);
 const StreamingMarkdown = createContext(false);
+const InlineFollowup = createContext<((text: string) => void) | undefined>(undefined);
 const MarkdownLinkContent = createContext(false);
 const ExternalMarkdown = createContext(false);
 
@@ -188,6 +189,32 @@ function MessageParagraph({ tokens }: { tokens: Token[] }) {
   flush(); return <>{blocks}</>;
 }
 
+function followupLabel(tokens: Token[]): ReactNode {
+  return tokens.map((token, index) => {
+    if (token.type === 'strong') return <strong className="font-semibold" key={index}>{followupLabel(token.tokens as Token[])}</strong>;
+    if (token.type === 'em') return <em key={index}>{followupLabel(token.tokens as Token[])}</em>;
+    return token.type === 'text' || token.type === 'escape' ? decodeHTML(String(token.text ?? '')) : token.raw;
+  });
+}
+
+function Followup({ token }: { token: MessageDirective }) {
+  const onFollowup = useContext(InlineFollowup);
+  const streaming = useContext(StreamingMarkdown);
+  const linked = useContext(MarkdownLinkContent);
+  const prompt = token.attributes.prompt?.trim();
+  if (!token.complete) return streaming ? null : token.raw;
+  if (!onFollowup || linked || !prompt || !token.text.trim()) return markup(token.tokens ?? []);
+  return <span role="button" tabIndex={0} className="yard-inline-followup" onClick={() => onFollowup(prompt)}
+    onKeyDown={event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      onFollowup(prompt);
+    }}>
+    <span className="yard-inline-followup-arrow" aria-hidden="true"><CornerDownRight size={20} strokeWidth={1.5} /></span>
+    <span className="whitespace-normal">{followupLabel(token.tokens ?? [])}</span>
+  </span>;
+}
+
 function renderToken(token: Token): ReactNode {
   switch (token.type) {
     case 'space': case 'def': return null;
@@ -205,7 +232,8 @@ function renderToken(token: Token): ReactNode {
     case 'em': return <em>{markup((token as Tokens.Em).tokens)}</em>;
     case 'del': return <del>{markup((token as Tokens.Del).tokens)}</del>;
     case 'sup': return <sup>{markup(token.tokens as Token[])}</sup>;
-    case 'message-directive': return <NativeMessageDirective token={token as MessageDirective}>{token.tokens ? markup(token.tokens as Token[]) : undefined}</NativeMessageDirective>;
+    case 'message-directive': return token.name === 'codex-followup' ? <Followup token={token as MessageDirective} /> :
+      <NativeMessageDirective token={token as MessageDirective}>{token.tokens ? markup(token.tokens as Token[]) : undefined}</NativeMessageDirective>;
     case 'codespan': return <code className="_InlineCode_1fgd0_2">{(token as Tokens.Codespan).text}</code>;
     case 'code': return <CodeBlock token={token as Tokens.Code} />;
     case 'br': return <br />;
@@ -242,11 +270,12 @@ function renderToken(token: Token): ReactNode {
   }
 }
 
-export const MessageMarkdown = memo(function MessageMarkdown({ text, lex, streaming }: {
-  text: string; lex(text: string): Token[]; streaming: boolean;
+export const MessageMarkdown = memo(function MessageMarkdown({ text, lex, streaming, onFollowup }: {
+  text: string; lex(text: string): Token[]; streaming: boolean; onFollowup?: (text: string) => void;
 }) {
   const tokens = useMemo(() => lex(text), [lex, text]);
-  return <StreamingMarkdown value={streaming}>{markup(tokens)}<NativeOutputCards tokens={tokens} /></StreamingMarkdown>;
+  return <StreamingMarkdown value={streaming}><InlineFollowup value={onFollowup}>{markup(tokens)}
+    <NativeOutputCards tokens={tokens} /></InlineFollowup></StreamingMarkdown>;
 });
 
 export const MarkdownFileBlocks = memo(function MarkdownFileBlocks({ tokens, partial }: { tokens: Token[]; partial: boolean }) {

@@ -22,3 +22,31 @@
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
 }
+.yard-inline-followup {
+  display: inline;
+  cursor: pointer;
+  border-radius: var(--radius-md, 10px);
+  vertical-align: baseline;
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline dotted var(--color-text-tertiary) 0.5px;
+  text-underline-offset: 2px;
+}
+.yard-inline-followup:hover { color: var(--color-text-info); text-decoration-color: currentColor; }
+.yard-inline-followup:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-ring); }
+.yard-inline-followup-arrow {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  vertical-align: middle;
+  width: 1.5rem;
+  color: var(--color-text-default);
+}
+.yard-inline-followup-arrow svg { flex: none; transition: transform var(--duration-basic, 150ms) ease-out; }
+.yard-inline-followup:hover .yard-inline-followup-arrow { color: var(--color-text-info); }
+.yard-inline-followup:hover .yard-inline-followup-arrow svg { transform: translateX(0.125rem); }
+.yard-inline-followup:dir(rtl) .yard-inline-followup-arrow { scale: -1 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .yard-inline-followup-arrow { animation: yard-inline-followup-reveal 200ms cubic-bezier(.22,.61,.36,1); }
+}
+@keyframes yard-inline-followup-reveal { from { width: 0; opacity: 0; } }

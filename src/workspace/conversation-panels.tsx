@@ -188,6 +188,7 @@ function Sidechat({ view, transferError, openOutput, openSubagent, openPage, ope
       openImages: (images, selectedId) => openImages(images, selectedId, { composer: () => composer.current, stream, turns: page?.turns,
         readHistory: () => imageHistory.current, title: page?.thread?.name ?? undefined, ownerTabId: tabId }) }}>
     <Transcript page={page} stream={stream} more={more} label="Side chat conversation" openSubagent={openSubagent}
+      onFollowup={text => composer.current?.appendPrompt(text, 'followup')}
       stop={turnId => composer.current?.stop(turnId) ?? Promise.resolve()}
       runMessageEdit={run => composer.current?.runMessageEdit(run) ?? Promise.reject(new Error('The editor is not ready.'))} />
     </WorkspaceOutputLinks>

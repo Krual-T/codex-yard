@@ -10,8 +10,9 @@ import { agentItem, createFakeCodex, fixtureThread, fixtureTurn } from '../test/
 import { fileDaemonFixture } from '../test/file-daemon-fixture.ts';
 
 const reference = process.argv.includes('--reference'), narrow = process.argv.includes('--narrow');
+const followupOnly = process.argv.includes('--followup-only');
 const summaryOnly = !reference && process.argv.includes('--summary-loading');
-const output = resolve(process.env.AGENTS_NATIVE_REPLIES_EVIDENCE ?? '.local/native-replies/' + (reference ? 'reference' : summaryOnly ? 'summary' : 'source') + (narrow ? '-narrow' : ''));
+const output = resolve(process.env.AGENTS_NATIVE_REPLIES_EVIDENCE ?? '.local/native-replies/' + (reference ? 'reference' : summaryOnly ? 'summary' : 'source') + (narrow ? '-narrow' : '') + (followupOnly ? '-followup' : ''));
 await mkdir(output, { recursive: true });
 const root = await mkdtemp('/tmp/yard-native-replies-');
 const template = join(root, 'artifact-template-report');
@@ -24,7 +25,8 @@ await Promise.all([
   writeFile(join(root, 'chart #1%.html'), '<!doctype html><h1>Interactive reference</h1><button onclick="this.textContent=\'Clicked\'">Interact</button>'),
 ]);
 const id = '00000000-0000-4000-8000-000000000001', childId = '00000000-0000-4000-8000-000000000002';
-const answer = ['# Native reply fixture',
+const followup = '- :codex-followup[重写第 **3、4 章**]{prompt="  重写报告第 3、4 章。  "}\n- :codex-followup[No prompt]{prompt=" "}\n\n`:codex-followup[Example]{prompt="Literal"}`';
+const answer = followupOnly ? '# Native reply fixture\n\n' + followup : ['# Native reply fixture',
   '成稿已完成：:codex-file-citation{path="' + root + '/成稿 #1%.docx" purpose="output"}',
   ':codex-file-citation{path="' + root + '/main.ts" purpose="source" line_range_start="2" line_range_end="4"}',
   '旧式定位：【' + root + '/main.ts†L5】',
@@ -87,6 +89,16 @@ async function style(locator: Locator) {
 }
 const report: Record<string, unknown> = { reference, narrow, uiReference: '26.1013.40934', fixtureProtocol: '0.169.1', errors, checks };
 try {
+  if (followupOnly && reference) {
+    // Enable the pinned App's experiment only in this offline comparison.
+    await page.route('**/sites-end-resource-b11586198b69.js', async route => {
+      const response = await route.fetch(), body = await response.text();
+      const flag = 'd.get(`clickable_followups_enabled`,!1)';
+      assert.equal(body.split(flag).length, 2);
+      await route.fulfill({ response, body: body.replace(flag, 'true') });
+    });
+  }
+  if (followupOnly && !reference) await page.route('**/assets/{sites-end-resource-*,inline-followup-markdown-*,schema-181dc017779e}*.js', route => route.abort());
   if (process.env.AGENTS_TEST_MASKED_APP) {
     assert.deepEqual(await readdir(process.env.AGENTS_TEST_MASKED_APP), []);
     report.desktopInstallationUnavailable = true;
@@ -124,7 +136,8 @@ try {
     assert.equal((await summaryPanel.boundingBox())?.height, settledHeight);
     releaseScan();
     checks.push('Summary shares one initial scan, shows progress in the headers and keeps its height and ready files during a slow background refresh');
-  } else await verifyReplies();
+  } else if (followupOnly) await verifyFollowup();
+  else await verifyReplies();
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
@@ -134,6 +147,40 @@ try {
   await page.screenshot({ path: join(output, 'failure.png') }); throw error;
 } finally {
   await browser.close(); await app.close(); await fake.close(); await rm(root, { recursive: true, force: true });
+}
+
+async function verifyFollowup() {
+  const button = transcript.getByRole('button', { name: '重写第 3、4 章', exact: true });
+  const composer = page.locator('[data-codex-composer="true"]:visible, [contenteditable="true"][role="textbox"]:visible').last();
+  await button.waitFor();
+  assert.equal(await button.locator('strong').innerText(), '3、4 章');
+  assert.equal(await transcript.getByRole('button', { name: 'No prompt' }).count(), 0);
+  await transcript.getByText('No prompt', { exact: true }).waitFor();
+  assert.equal(await transcript.locator('._InlineCode_1fgd0_2').innerText(), ':codex-followup[Example]{prompt="Literal"}');
+  await button.scrollIntoViewIfNeeded();
+  report.followup = await button.evaluate(element => {
+    const s = getComputedStyle(element), icon = element.querySelector('svg')!, box = icon.getBoundingClientRect();
+    return { color: s.color, display: s.display, fontSize: s.fontSize, lineHeight: s.lineHeight,
+      radius: s.borderRadius, underline: s.textDecorationLine, decorationStyle: s.textDecorationStyle,
+      decorationColor: s.textDecorationColor, thickness: s.textDecorationThickness, offset: s.textUnderlineOffset,
+      width: element.getBoundingClientRect().width, iconWidth: box.width, iconHeight: box.height,
+      iconSlotWidth: icon.parentElement!.getBoundingClientRect().width };
+  });
+  await page.screenshot({ path: join(output, 'followup.png') });
+  await composer.fill('已有草稿。');
+  await button.click();
+  await composer.evaluate(element => { if (document.activeElement !== element) throw new Error('Composer did not receive focus'); });
+  assert.equal(await composer.innerText(), '已有草稿。 重写报告第 3、4 章。');
+  await button.press('Space');
+  assert.equal(await composer.innerText(), '已有草稿。 重写报告第 3、4 章。 重写报告第 3、4 章。');
+  await composer.press('ControlOrMeta+a');
+  await composer.press('Backspace');
+  assert.equal((await composer.innerText()).trim(), '');
+  await button.press('Enter');
+  assert.equal(await composer.innerText(), '重写报告第 3、4 章。');
+  assert.equal(fake.calls('turn/start').length, 0);
+  assert.equal(fake.calls('turn/steer').length, 0);
+  checks.push('Inline label and literal code; pointer, Space and Enter append the trimmed prompt, focus the composer and never send');
 }
 
 async function verifyReplies() {

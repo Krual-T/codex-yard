@@ -590,6 +590,7 @@ function App() {
             openImages: (images, selectedId) => panels.current?.openImages(images, selectedId, { composer: () => composer.current, stream,
               turns: page?.turns, readHistory: () => imageHistory.current, title }) }}>
           <Transcript key={route} page={page} stream={stream} more={more} branch={branch} openChanges={hostId === 'local' ? openChanges : undefined}
+            onFollowup={text => composer.current?.appendPrompt(text, 'followup')}
             subagents={subagents} openSubagent={(childId, name) => panels.current?.openSubagent(childId, name)}
             stop={turnId => composer.current?.stop(turnId) ?? Promise.resolve()}
             runMessageEdit={run => composer.current?.runMessageEdit(run) ?? Promise.reject(new Error('The editor is not ready.'))} />

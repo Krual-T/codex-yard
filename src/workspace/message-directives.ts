@@ -8,13 +8,13 @@ export const hiddenMessageDirectives = new Set([
   'git-stage', 'git-commit', 'git-create-branch', 'git-push', 'git-create-pr', 'pr-auto-fix-progress',
   'codex-realtime-inline', 'codex-live-vis',
 ]);
-const visible = new Set(['codex-file-citation', 'codex-inline-vis', 'artifact-template', 'task-stub', 'page-preview', 'github-details']);
+const visible = new Set(['codex-file-citation', 'codex-inline-vis', 'artifact-template', 'task-stub', 'page-preview', 'github-details', 'codex-followup']);
 export type MessageDirective = {
   type: 'message-directive'; raw: string; name: string; attributes: Record<string, string>;
   text: string; tokens?: Token[]; complete: boolean;
 };
 const opening = /^(:{1,})([a-z][\w-]*)(?=[{\s\[]|$)/;
-const directiveStart = /:{1,3}(?:codex-file-citation|codex-inline-vis|artifact-template|task-stub|page-preview|github-details|inbox-item|archive-thread|thread-purpose-changed|created-thread|code-comment|git-stage|git-commit|git-create-branch|git-push|git-create-pr|pr-auto-fix-progress|codex-realtime-inline|codex-live-vis)(?=[{\s\[]|$)/;
+const directiveStart = /:{1,3}(?:codex-file-citation|codex-inline-vis|artifact-template|task-stub|page-preview|github-details|codex-followup|inbox-item|archive-thread|thread-purpose-changed|created-thread|code-comment|git-stage|git-commit|git-create-branch|git-push|git-create-pr|pr-auto-fix-progress|codex-realtime-inline|codex-live-vis)(?=[{\s\[]|$)/;
 
 /** Read quoted attributes without treating braces/newlines in a quoted path as delimiters. */
 function header(source: string, offset: number) {
@@ -23,13 +23,13 @@ function header(source: string, offset: number) {
   const labelMatch = /^\[([^\]\n]*)\]/.exec(rest);
   if (labelMatch) { label = labelMatch[1]; offset += labelMatch[0].length; rest = source.slice(offset); }
   if (!rest.startsWith('{')) return labelMatch || /^[ \t]*(?:\r?\n|$)/.test(rest)
-    ? { attributes, end: offset, complete: true } : undefined;
+    ? { attributes, label, end: offset, complete: true } : undefined;
   offset++;
   while (offset < source.length) {
     const gap = /^\s*/.exec(source.slice(offset))![0]; offset += gap.length;
     if (source[offset] === '}') {
       if (label && !attributes.label) attributes.label = decodeHTML(label);
-      return { attributes, end: offset + 1, complete: true };
+      return { attributes, label, end: offset + 1, complete: true };
     }
     const key = /^[\w-]+/.exec(source.slice(offset));
     if (!key) return;
@@ -71,12 +71,18 @@ export const messageDirectiveExtensions: TokenizerExtension[] = (['block', 'inli
     const match = opening.exec(source);
     if (!match || match[1]!.length > 3 || (!visible.has(match[2]!) && !hiddenMessageDirectives.has(match[2]!))) return;
     const count = match[1]!.length, name = match[2]!;
+    if (name === 'codex-followup' && (level !== 'inline' || count !== 1 || source[match[0].length] !== '[')) return;
     if (level === 'inline' && count > 2) return;
     if (level === 'block' && count === 1 && name !== 'artifact-template') return;
     const parsed = header(source, match[0].length);
     if (!parsed) return;
     const token: MessageDirective = { type: 'message-directive', raw: source.slice(0, parsed.end), name,
       attributes: parsed.attributes, text: '', complete: parsed.complete };
+    if (name === 'codex-followup') {
+      token.text = parsed.label ?? '';
+      token.tokens = this.lexer.inlineTokens(token.text);
+      return token;
+    }
     if (!parsed.complete) return token;
     if (count === 3) {
       if (level !== 'block' || !/^[ \t]*(?:\r?\n|$)/.test(source.slice(parsed.end))) return;

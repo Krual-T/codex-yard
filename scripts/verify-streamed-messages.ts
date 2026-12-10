@@ -18,7 +18,9 @@ import { createCliResponsesFixture } from './cli-responses-fixture.ts';
 const first = 'STREAM_FIRST_REPLY: the first assistant block remains readable.';
 const commentary = 'STREAM_WORK_PROGRESS: checking the synthetic multi-message fixture.';
 const secondPrefix = 'STREAM_SECOND_REPLY: the second assistant block';
-const second = secondPrefix + ' finishes after the browser recovery checks.';
+const followupPrompt = 'Continue from the completed answer.';
+const secondEnding = secondPrefix + ' finishes after the browser recovery checks.';
+const second = secondEnding + '\n\n- :codex-followup[Continue the fixture]{prompt="' + followupPrompt + '"}';
 const prompt = 'STREAM_USER_PROMPT: produce the synthetic two-part reply.';
 const feedback = 'STREAM_STOP_FEEDBACK: continue with the second assistant block.';
 const root = await mkdtemp('/tmp/yard-streamed-messages-');
@@ -158,7 +160,7 @@ async function focusRefresh() {
   await until(() => historyReads() > before, 'browser focus history refresh');
 }
 async function assertColdHistory(name: string, requestOffset: number) {
-  const last = page!.locator('.yard-source-agent-message').filter({ hasText: second });
+  const last = page!.locator('.yard-source-agent-message').filter({ hasText: secondEnding });
   const work = page!.locator('button.yard-source-turn-activity-toggle').first();
   await last.waitFor({ timeout: 20000 });
   await work.waitFor();
@@ -187,7 +189,7 @@ async function assertColdHistory(name: string, requestOffset: number) {
     const a = [...document.querySelectorAll('.yard-source-turn-activity-body article')].find(node => node.textContent?.includes(first));
     const b = [...document.querySelectorAll('.yard-source-agent-message')].find(node => node.textContent?.includes(second));
     return !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-  }, { first, second });
+  }, { first, second: secondEnding });
   assert.ok(await ordered(), 'the earlier Work reply stays before the latest top-level answer');
   await focusRefresh();
   await earlier.waitFor();
@@ -239,6 +241,7 @@ try {
   // Below the inline Summary breakpoint, its closed popover cannot prefetch
   // activity on reload and interfere with the conversation's lazy-read check.
   page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, locale: 'en-US' });
+  await page.route(/\/assets\/(?:sites-end-resource-|inline-followup-markdown-|schema-181dc017779e).*\.js$/, route => route.abort());
   page.on('pageerror', error => errors.push(error.message));
   page.on('websocket', socket => {
     socket.on('framesent', frame => {
@@ -261,6 +264,8 @@ try {
   await editor.fill(prompt);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await assertAnswers(secondPrefix);
+  const suggestion = page.getByRole('button', { name: 'Continue the fixture', exact: true });
+  assert.equal(await suggestion.count(), 0);
   await until(() => cliEvents.some(message => message.method === 'turn/started' && record(message.params).threadId === threadId), 'real CLI turn start');
   turnId = String(record(record(cliEvents.find(message => message.method === 'turn/started' && record(message.params).threadId === threadId)!.params).turn).id);
   assert.equal(provider.requests, 2, 'one Stop feedback produces a second model response');
@@ -276,10 +281,11 @@ try {
   checks.push('Focus and visibility recovery preserve the completed first block and the streaming second block.');
   report.phase = 'completion';
   releaseSecond();
-  await assertAnswers(second);
+  await assertAnswers(secondEnding);
   await until(() => cliEvents.some(message => message.method === 'turn/completed' && record(message.params).threadId === threadId), 'real CLI completion');
   await focusRefresh();
-  await assertAnswers(second);
+  await assertAnswers(secondEnding);
+  await suggestion.waitFor();
   await saveMonitor('stream-through-completion');
   const completed = await historySnapshot('completed');
   assert.equal(completed.full.data.length, 1, 'both replies belong to a single CLI turn');
@@ -297,7 +303,7 @@ try {
   await work.waitFor();
   if (await work.getAttribute('aria-expanded') !== 'true') await work.click();
   await page.getByText(commentary, { exact: true }).waitFor();
-  await assertAnswers(second);
+  await assertAnswers(secondEnding);
   await capture('completed-work-expanded');
   checks.push('Commentary is readable inside Work while both answer blocks remain separate.');
   report.phase = 'reenter';
@@ -317,6 +323,11 @@ try {
   await assertColdHistory('completed-reloaded', beforeReloadReads);
   const reloadReads = browserRequests.slice(beforeReloadReads);
   assert.ok(reloadReads.some(request => request.method === 'thread/turns/list' && request.params.threadId === threadId), 'fresh renderer reads saved CLI history');
+  await suggestion.press('Enter');
+  assert.equal(await editor.innerText(), followupPrompt);
+  assert.equal(provider.requests, 2, 'clicking a loaded follow-up does not start or steer a turn');
+  assert.equal(browserRequests.filter(request => request.method === 'turn/start' || request.method === 'turn/steer').length, 1);
+  checks.push('A follow-up from saved real CLI history prefills the same composer without sending; pinned App follow-up resources are blocked.');
   assert.deepEqual(errors, []);
   report.phase = 'complete';
   report.ok = true;

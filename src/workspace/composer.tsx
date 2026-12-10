@@ -4,7 +4,7 @@ import { baseKeymap, exitCode, liftEmptyBlock, newlineInCode, splitBlock, toggle
 import { preference } from './preferences.ts';
 import { closeHistory, history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
-import { Fragment, Schema, type MarkSpec, type Node } from 'prosemirror-model';
+import { Fragment, Schema, Slice, type MarkSpec, type Node } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
 import { EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, EditorView, type DirectEditorProps } from 'prosemirror-view';
@@ -572,7 +572,7 @@ export type ComposerImageAttachments = { images: readonly string[]; comments: re
 const emptyImageAttachments: ComposerImageAttachments = { images: [], comments: [] };
 export type ComposerHandle = { appendOutput(type: OutputType): void; insertPlugin(mention: PluginMention): void;
   insertReference(reference: ComposerReference): void;
-  appendPrompt(text: string): void;
+  appendPrompt(text: string, kind?: 'followup'): void;
   openAttachmentPicker(): void; focus(): void; stop(turnId: string): Promise<void>;
   imageEdit(action: ImageEditAction): Promise<void>;
   element(): HTMLFormElement | null;
@@ -771,10 +771,30 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   }
   useImperativeHandle(ref, () => ({
     focus() { view.current?.focus(); },
-    appendPrompt(text) {
+    appendPrompt(text, kind) {
       const editor = view.current;
+      if (kind === 'followup' && (!editor || editor.composing || !editor.editable || !editor.dom.getClientRects().length ||
+          editor.dom.closest('[inert]') || form.current?.querySelector('[data-dictating]'))) {
+        setFailure('Couldn’t add the suggested follow-up to your draft');
+        return;
+      }
       if (!editor || editor.composing) return;
       const { state } = editor;
+      if (kind === 'followup') {
+        const end = Selection.atEnd(state.doc), before = end.$from.nodeBefore;
+        const prompt = content(text, { hostId });
+        const transaction = closeHistory(state.tr);
+        if (state.doc.lastChild?.type === schema.nodes.code_block || state.doc.lastChild?.isAtom) {
+          transaction.insert(state.doc.content.size, prompt.content).setSelection(Selection.atEnd(transaction.doc));
+        } else {
+          transaction.setSelection(end);
+          if (before && (!before.isText || !/\s$/.test(before.textContent))) transaction.insertText(' ');
+          transaction.replaceSelection(Slice.maxOpen(prompt.content));
+        }
+        editor.dispatch(transaction.scrollIntoView());
+        editor.focus();
+        return;
+      }
       const prefix = state.doc.textContent && !/\s$/.test(state.doc.textContent) ? '\n\n' : '';
       const transaction = closeHistory(state.tr).setSelection(Selection.atEnd(state.doc))
         .replaceSelection(content(prefix + text, { hostId }).slice(0));

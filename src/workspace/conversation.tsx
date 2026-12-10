@@ -85,15 +85,15 @@ function ReplyTime({ seconds }: { seconds: number }) {
   return <time className="yard-source-reply-time" dateTime={time.toISOString()}>{replyTime.format(time)}</time>;
 }
 
-const AssistantMessage = memo(function AssistantMessage({ text, active, turnId, branch, changes, completedAt, hookRuns }: {
+const AssistantMessage = memo(function AssistantMessage({ text, active, turnId, branch, changes, completedAt, hookRuns, onFollowup }: {
   text: string; active: boolean; turnId: string; branch?: (turnId: string) => Promise<void>; changes?: ReactNode; completedAt?: number | null;
-  hookRuns?: readonly ObservedHookRun[];
+  hookRuns?: readonly ObservedHookRun[]; onFollowup?(text: string): void;
 }) {
   const deferred = useDeferredValue(text);
   const content = active ? deferred : text;
   return <article className="yard-source-agent-message">
     <h4 className="sr-only">ChatGPT said:</h4>
-    <MessageBody text={content} streaming={active} />
+    <MessageBody text={content} streaming={active} onFollowup={onFollowup} />
     {changes}
     {!active && <MessageActions>
       <MessageCopy label="Copy" text={text} messageAction />
@@ -287,10 +287,10 @@ export function useConversation(view?: ConversationView, onPersisted?: (id: stri
   return { page, more, fault: failure?.view === view ? failure?.message : undefined };
 }
 
-export function Transcript({ page, stream, more, branch, openChanges, stop, runMessageEdit, subagents, openSubagent, label = 'Conversation' }: {
+export function Transcript({ page, stream, more, branch, openChanges, stop, runMessageEdit, subagents, openSubagent, onFollowup, label = 'Conversation' }: {
   page?: History; stream: TurnStream; more(): Promise<void>; branch?(turnId: string): Promise<void>; openChanges?: OpenTurnChanges;
   stop?(turnId: string): Promise<void>; runMessageEdit?: RunMessageEdit; subagents?: ReadonlyMap<string, ThreadSummary>;
-  openSubagent?: OpenSubagent; label?: string;
+  openSubagent?: OpenSubagent; label?: string; onFollowup?(text: string): void;
 }) {
   const request = useTurnRequest(stream.threadId, stream.hostId);
   const live = useSyncExternalStore(stream.subscribe, stream.read);
@@ -493,6 +493,7 @@ export function Transcript({ page, stream, more, branch, openChanges, stop, runM
           if (block.kind === 'plan') return <PlanCard key={block.key} item={item} active={active} navigationId={messageNavigationId(turn.id, item.id)} />;
           if (block.kind === 'question') return <AsyncQuestionMessage key={block.key} item={item} active={active} />;
           if (block.kind === 'answer') return <AssistantMessage key={block.key} text={String(item.text ?? '')} active={active} turnId={turn.id}
+            onFollowup={active ? undefined : onFollowup}
             completedAt={item === lastAnswer ? turn.completedAt : undefined}
             hookRuns={item === lastAnswer ? hookRuns : undefined}
             branch={turn.status === 'completed' || turn.status === 'interrupted' ? branch : undefined}
