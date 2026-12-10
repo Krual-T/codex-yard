@@ -3,7 +3,7 @@ import { WorkspaceIcon } from './workspace-icon.tsx';
 import { useId, useRef, useState } from 'react';
 import { TerminalPanel, type WorkspaceTerminalSession } from './terminal-panel.tsx';
 
-export function HomeTerminal({ scope, projectId, ready }: { scope?: string; projectId?: string; ready: boolean }) {
+export function HomeTerminal({ scope, projectId, hostId, ready }: { scope?: string; projectId?: string; hostId: string; ready: boolean }) {
   const [sessions, setSessions] = useState(() => new Map<string, { open: boolean; session: WorkspaceTerminalSession }>());
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -16,7 +16,7 @@ export function HomeTerminal({ scope, projectId, ready }: { scope?: string; proj
       const next = new Map(previous);
       const existing = next.get(scope);
       next.set(scope, existing ? { ...existing, open: !existing.open } :
-        { open: true, session: { sessionId, hostId: 'local', projectId } });
+        { open: true, session: { sessionId, hostId, projectId } });
       return next;
     });
   }

@@ -50,15 +50,15 @@ function GroupHeading({ label, id, open, toggle, activity, children }: {
   </h2>;
 }
 
-export function Sidebar({ data, remotes, active, currentThread, selectedProjectId, syncError, select, newChat, updateProject, connect, rename, pin, archive, projectArchived, loadOlder, commands, refresh, deleted }: {
+export function Sidebar({ data, remotes, active, currentThread, selectedHomeProject, syncError, select, newChat, updateProject, connect, rename, pin, archive, projectArchived, loadOlder, commands, refresh, deleted }: {
   data: StartupSidebar | undefined;
   remotes: Array<StartupHost & RemoteSidebar>;
   active?: string;
   currentThread?: { id: string; hostId: string; latestTurn?: { status?: string; error?: { message?: string } | null } };
-  selectedProjectId?: string;
+  selectedHomeProject?: { id: string; hostId: string };
   syncError?: string;
   select(route: string): void;
-  newChat(projectId?: string): void;
+  newChat(project?: { id: string; hostId: string }): void;
   updateProject(hostId: string, projectId: string, action: Parameters<typeof updateSidebarProject>[2]): Promise<void>;
   connect(hostId: string): void;
   rename(id: string, name: string, hostId: string): Promise<void>;
@@ -522,8 +522,9 @@ export function Sidebar({ data, remotes, active, currentThread, selectedProjectI
         onDrop={canManage ? event => void dropOnProject(event, project.id, hostId) : undefined}>
         <SidebarProjectRow project={project} hostId={hostId} connection={connection} expanded={open}
           activity={!open ? activity(projectRows(project)) : undefined}
-          selected={hostId === 'local' && selectedProjectId === project.id} toggle={() => changePreference(projectExpandedKey(project.id), !open)}
-          start={hostId === 'local' ? () => newChat(project.id) : undefined} update={action => updateProject(hostId, project.id, action)}
+          selected={selectedHomeProject?.hostId === hostId && selectedHomeProject.id === project.id}
+          toggle={() => changePreference(projectExpandedKey(project.id), !open)}
+          start={canManage ? () => newChat(project) : undefined} update={action => updateProject(hostId, project.id, action)}
           sections={customSections} setSections={setCustomSections} onArchived={(ids, failed) => projectArchived(hostId, ids, failed)}
           reorder={direction => void reorderProject(project.id, direction)} />
         {open && <>

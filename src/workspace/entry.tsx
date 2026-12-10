@@ -106,10 +106,19 @@ function App() {
   const projectMenu = useId();
   const [projectOverride, setProject] = useState<StartupProjectSelection | null>();
   const projectSelection = projectOverride === undefined ? data?.selectedProject : projectOverride;
-  const project = projectSelection?.type === 'local' ? data?.projects.find(row => row.id === projectSelection.projectId) : undefined;
+  const [remoteProject, setRemoteProject] = useState<{ hostId: string; projectId: string }>();
+  const homeHostId = remoteProject?.hostId ?? 'local';
+  const homeSnapshot = remoteProject && snapshots.get(remoteProject.hostId);
+  const homeHost = remoteProject && hosts.find(host => host.hostId === remoteProject.hostId);
+  const localProjectId = projectSelection?.type === 'local' ? projectSelection.projectId : undefined;
+  const project = remoteProject
+    ? homeSnapshot?.data?.projects.find(row => row.id === remoteProject.projectId)
+    : data?.projects.find(row => row.id === localProjectId);
   const projectId = project?.id;
-  const homeDestinationKnown = !!data && (projectSelection === null || !!project);
-  const terminalKey = route ?? 'home:' + (projectId ?? '');
+  const homeDestinationKnown = remoteProject ? !!project && !!homeHost && !homeSnapshot?.pending && !homeSnapshot?.disconnected
+    : !!data && (projectSelection === null || !!project);
+  const homeScope = homeHostId === 'local' ? 'new-conversation' : 'new-conversation:' + homeHostId;
+  const terminalKey = route ?? JSON.stringify([homeScope, projectId]);
   const [terminalSessions, setTerminalSessions] = useState(() => new Map<string, WorkspaceTerminalSession>());
   const generation = useRef(0);
   const [newChatSend, setNewChatSend] = useState<number>();
@@ -357,11 +366,11 @@ function App() {
     const sessionId = crypto.randomUUID();
     setTerminalSessions(previous => {
       const next = new Map(previous);
-      if (!next.delete(terminalKey)) next.set(terminalKey, { sessionId, hostId, cwd: terminalCwd,
+      if (!next.delete(terminalKey)) next.set(terminalKey, { sessionId, hostId: id ? hostId : homeHostId, cwd: terminalCwd,
         conversationId: id, projectId: id ? undefined : projectId });
       return next;
     });
-  }, [terminalAvailable, terminalKey, terminalCwd, hostId, id, projectId]);
+  }, [terminalAvailable, terminalKey, terminalCwd, hostId, homeHostId, id, projectId]);
   useEffect(() => {
     const shortcut = (event: MessageEvent) => {
       if (event.source === window && event.origin === location.origin && event.data?.type === 'toggle-terminal') toggleTerminal();
@@ -431,11 +440,15 @@ function App() {
       if (selected === generation.current) setFault(error instanceof Error ? error.message : String(error));
     });
   }, []);
-  function chooseProject(value?: string) {
-    if (homeDestinationKnown && value === projectId) return;
+  function chooseProject(value?: string, owner = 'local') {
+    if (homeDestinationKnown && value === projectId && owner === homeHostId) return;
     generation.current++;
     setFault(undefined);
-    saveProject(value);
+    if (owner !== 'local' && value) setRemoteProject({ hostId: owner, projectId: value });
+    else {
+      setRemoteProject(undefined);
+      saveProject(value);
+    }
   }
   async function rename(id: string, name: string, hostId: string) {
     await renameThread(id, name, hostId);
@@ -490,8 +503,8 @@ function App() {
   const threadProject = threadSidebar?.projects.find(project => project.id === (page?.thread?.projectId ?? selectedThread?.projectId));
   const localThreadProjectId = id && hostId === 'local' ? threadProject?.id : undefined;
   useEffect(() => {
-    if (data && localThreadProjectId && localThreadProjectId !== projectId) saveProject(localThreadProjectId);
-  }, [data, localThreadProjectId, projectId, saveProject]);
+    if (data && localThreadProjectId && localThreadProjectId !== localProjectId) saveProject(localThreadProjectId);
+  }, [data, localThreadProjectId, localProjectId, saveProject]);
   function displayNames(data: StartupSidebar | undefined, hostId: string) {
     if (!data || !names.size) return data;
     const applyName = (thread: StartupThread) => {
@@ -504,9 +517,22 @@ function App() {
     const snapshot = snapshots.get(host.hostId);
     return { ...host, ...snapshot, data: displayNames(snapshot?.data, host.hostId) };
   });
+  const homeProjects = [
+    ...(data?.projects ?? []).map(project => ({ ...project, hostId: 'local' })),
+    ...remotes.flatMap(remote => !remote.pending && !remote.disconnected ? (remote.data?.projects ?? []).map(project => ({
+      ...project, hostId: remote.hostId, hostLabel: remote.displayName,
+    })) : []),
+  ];
+  function newChat(target?: { id: string; hostId: string }) {
+    navigate('/');
+    if (target) chooseProject(target.id, target.hostId);
+    else if (id && hostId === 'local') setRemoteProject(undefined);
+    else if (id && threadProject && snapshots.get(hostId)?.data) chooseProject(threadProject.id, hostId);
+    requestAnimationFrame(() => composer.current?.focus());
+  }
   function commands(): WorkspaceCommand[] {
     return [
-      { key: 'new', label: 'New chat', group: 'Quick actions', icon: <SquarePen size={14} />, run: () => navigate('/') },
+      { key: 'new', label: 'New chat', group: 'Quick actions', icon: <SquarePen size={14} />, run: () => newChat() },
       { key: 'standalone', label: 'New standalone chat', group: 'Chat', icon: <SquarePen size={14} />,
         run: () => { chooseProject(undefined); navigate('/'); } },
       { key: 'focus', label: 'Focus main chat', group: 'Navigation', run: () => composer.current?.focus() },
@@ -535,16 +561,13 @@ function App() {
     </header>
     <div className="yard-source-body" data-app-shell-workspace-row="true">
       <aside hidden={!mobile && !sidebarOpen} inert={!sidebarOpen} aria-hidden={!sidebarOpen} className="yard-source-sidebar" aria-label="Sidebar">
-        <Sidebar data={displayNames(data, 'local')} remotes={remotes} active={pageRoute} selectedProjectId={id ? undefined : projectId} syncError={sidebarError}
+        <Sidebar data={displayNames(data, 'local')} remotes={remotes} active={pageRoute}
+          selectedHomeProject={!id && projectId ? { id: projectId, hostId: homeHostId } : undefined} syncError={sidebarError}
           currentThread={page?.thread ? { id: page.thread.id, hostId, latestTurn: page.turns.at(-1) } : undefined}
-          newChat={nextProject => {
-            navigate('/');
-            if (nextProject !== undefined) chooseProject(nextProject);
-            if (matchMedia('(max-width: 767px)').matches) setSidebarOpen(false);
-            requestAnimationFrame(() => composer.current?.focus());
-          }} rename={rename} updateProject={async (owner, projectId, action) => {
+          newChat={newChat} rename={rename} updateProject={async (owner, projectId, action) => {
             await updateSidebarProject(owner, projectId, action);
-            setProject(current => action.operation === 'remove' && owner === 'local' && current?.type === 'local' && current.projectId === projectId ? null : current);
+            if (action.operation === 'remove' && owner === 'local') setProject(current =>
+              current?.type === 'local' && current.projectId === projectId ? null : current);
             await refreshSidebar(owner);
           }}
           pin={pin} archive={requestArchive} projectArchived={archiveRows} connect={connect} select={navigate} loadOlder={loadOlder} commands={commands}
@@ -565,7 +588,7 @@ function App() {
         })()}
       </Suspense></div>}
       {chatMounted && <div className="yard-source-workspace" ref={workspace} hidden={toolPage} inert={toolPage || (mobile && sidebarOpen)} aria-hidden={toolPage || (mobile && sidebarOpen)}>
-      <ScopedComposerContext scope={id ? conversationScope(id, hostId) : 'new-conversation'} hostId={hostId} threadId={id}
+      <ScopedComposerContext scope={id ? conversationScope(id, hostId) : homeScope} hostId={id ? hostId : homeHostId} threadId={id}
         insertReference={reference => composer.current?.insertReference(reference)} appendPrompt={text => composer.current?.appendPrompt(text)}>
       <WorkspaceMessageActions value={{ navigate, suggestTask: text => { navigate('/'); setSuggestedPrompt({ text }); } }}>
       <McpAppTabs value={id ? mcpAppTabs : null}>
@@ -582,7 +605,11 @@ function App() {
       <main className="yard-source-main" data-app-shell-main-content-layout="default">
         <AsyncQuestionsProvider key={route ?? '/'} stream={stream} history={page?.turns}>
         {(fault || historyFault) && <p role="alert">{fault ?? historyFault}</p>}
-        {!id && data && !homeDestinationKnown && <p role="status">Choose a project for this chat.</p>}
+        {!id && (data || remoteProject) && !homeDestinationKnown && <p role="status">
+          {homeHost && (homeSnapshot?.pending || homeSnapshot?.disconnected)
+            ? homeSnapshot.pending ? 'Connecting to ' + homeHost.displayName + '…' : homeHost.displayName + ' is offline.'
+            : 'Choose a project for this chat.'}
+        </p>}
         {stream ? <WorkspaceOutputLinks value={
           { cwd: page?.thread?.cwd ?? '', hostId, threadId: stream.threadId, open: file => panels.current?.openOutput(file), openPage: url => panels.current?.openPage(url),
             reveal: file => panels.current?.revealOutput(file),
@@ -594,7 +621,7 @@ function App() {
             subagents={subagents} openSubagent={(childId, name) => panels.current?.openSubagent(childId, name)}
             stop={turnId => composer.current?.stop(turnId) ?? Promise.resolve()}
             runMessageEdit={run => composer.current?.runMessageEdit(run) ?? Promise.reject(new Error('The editor is not ready.'))} />
-        </WorkspaceOutputLinks> : <HomePendingMessages><div className="yard-source-welcome">
+        </WorkspaceOutputLinks> : <HomePendingMessages scope={homeScope} hostId={homeHostId}><div className="yard-source-welcome">
           <div className="relative size-14" data-testid="home-icon" aria-hidden="true" />
           <div className="heading-xl text-center text-default">{project ? <>
             <span className="inline-block max-w-full">What should we work on in <button type="button" popoverTarget={projectMenu}
@@ -602,14 +629,16 @@ function App() {
           </> : 'What should we build?'}</div>
         </div></HomePendingMessages>}
         <div className="yard-source-composer">
-          {!returningToPendingSend && <Composer ref={composer} key={route ?? '/'} scope={id ? hostId === 'local' ? id : hostId + ':' + id : 'new-conversation'} label={id ? 'Work with Codex' : 'Do anything'}
+          {!returningToPendingSend && <Composer ref={composer} key={route ?? homeScope} scope={id ? conversationScope(id, hostId) : homeScope} label={id ? 'Work with Codex' : 'Do anything'}
             openGoal={(threadId, hostId) => panels.current?.openGoal(threadId, hostId)}
-            stream={stream} historyTurns={page?.turns} projectId={id ? undefined : projectId} destinationKnown={!!id || homeDestinationKnown}
+            stream={stream} historyTurns={page?.turns} projectId={id ? undefined : projectId} draftHostId={homeHostId}
+            destinationKnown={!!id || homeDestinationKnown}
             openChanges={id && hostId === 'local' ? openChanges : undefined}
             openQueuedSidechat={id && sidechats.supportsHost(hostId) ? async item => {
               await panels.current?.openQueuedSidechat(item);
             } : undefined}
-            projects={id ? undefined : { menuId: projectMenu, options: data?.projects ?? [], selected: project, select: chooseProject }}
+            projects={id ? undefined : { menuId: projectMenu, options: homeProjects,
+              selected: project && { ...project, hostId: homeHostId, hostLabel: homeHost?.displayName }, select: chooseProject }}
             onSend={stream ? page ? async (text, _permission, attachments, clientUserMessageId, options) => {
               const sendingGeneration = generation.current;
               const stillSelected = () => generation.current === sendingGeneration;
@@ -621,25 +650,28 @@ function App() {
               setNewChatSend(sendingGeneration);
               let prepared: TurnStream | undefined;
               try {
-                const { thread, turn } = await sendNewThread(projectId, text, id => {
+                const { thread, turn } = await sendNewThread(projectId, homeHostId, text, id => {
                   if (!stillComposing()) return;
-                  prepared = new TurnStream(id);
+                  prepared = new TurnStream(id, homeHostId);
                   prepared.connect();
                 }, permissionChoice, attachments, clientUserMessageId, options);
                 prepared?.acknowledge(turn);
-                if (stillComposing()) pendingMessages.move('new-conversation', conversationScope(thread.id, 'local'), clientUserMessageId, turn.id);
+                const threadScope = conversationScope(thread.id, homeHostId);
+                if (stillComposing()) pendingMessages.move(homeScope, threadScope, clientUserMessageId, turn.id);
                 const item: StartupThread = { id: thread.id, projectId: thread.projectId ?? projectId ?? null,
                   active: true, recencyAt: thread.recencyAt ?? thread.updatedAt ?? thread.createdAt,
                   title: threadDisplayTitle(thread.name, thread.preview || text,
                     attachments[0]?.pastedText?.preview || attachments[0]?.name).slice(0, 240) };
-                unlistedThreads.current.set(thread.id, item);
-                setData(data => recentThread(data, item));
+                if (homeHostId === 'local') {
+                  unlistedThreads.current.set(thread.id, item);
+                  setData(data => recentThread(data, item));
+                } else void refreshSidebar(homeHostId).catch(console.error);
                 return async () => {
                   try {
                     if (!prepared || !stillComposing()) return;
-                    await moveComposerDraft('new-conversation', conversationScope(thread.id, 'local'));
+                    await moveComposerDraft(homeScope, threadScope);
                     if (!stillComposing()) return;
-                    navigate(workspaceThreadRoute('local', thread.id), { stream: prepared, seed: { thread, turns: [], nextCursor: null } });
+                    navigate(workspaceThreadRoute(homeHostId, thread.id), { stream: prepared, seed: { thread, turns: [], nextCursor: null } });
                     prepared = undefined;
                   } finally {
                     prepared?.disconnect();
@@ -660,7 +692,7 @@ function App() {
         {[...terminalSessions].map(([key, session]) => <TerminalPanel key={session.sessionId} session={session} visible={key === terminalKey}
           close={() => setTerminalSessions(previous => { const next = new Map(previous); next.delete(key); return next; })} />)}
       </main>
-      <HomeTerminal scope={id ? undefined : terminalKey} projectId={projectId} ready={homeDestinationKnown} />
+      <HomeTerminal scope={id ? undefined : terminalKey} projectId={projectId} hostId={homeHostId} ready={homeDestinationKnown} />
       {id && <ConversationPanels key={route} ref={panels} parentId={id} hostId={hostId} title={title} workspace={workspace} cwd={page?.thread?.cwd} turns={page?.turns} stream={stream}
         subagents={subagents}
         attachSource={() => composer.current?.openAttachmentPicker()}

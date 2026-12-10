@@ -595,18 +595,19 @@ export function onSidebarChanged(update: (change: SidebarChange) => void) {
   return () => window.removeEventListener('message', receive);
 }
 
-export async function sendNewThread(projectId: string | undefined, text: string,
+export async function sendNewThread(projectId: string | undefined, hostId: string, text: string,
   observe: (id: string) => void, permissionChoice?: string, attachments: readonly PromptAttachment[] = [], clientUserMessageId?: string,
   options?: SubmissionOptions) {
-  await ensureSignedIn();
-  const cwd = projectId === undefined ? (await host.workbenchProjectlessThreadCwd()).cwd : await projectRoot(projectId);
+  if (!projectId && hostId !== 'local') throw new Error('Choose a project on the remote host.');
+  await ensureSignedIn(hostId);
+  const cwd = projectId ? await projectRoot(projectId, hostId) : (await host.workbenchProjectlessThreadCwd()).cwd;
   // The first send owns the chosen destination even if the user leaves the
   // composer. Keep the new thread private until it has a turn to send.
   const started = await request<ThreadResponse & ThreadSettingsResponse>('thread/start', { cwd, historyMode: 'paginated',
-    ...(projectId ? { projectId } : {}), ...(permissionChoice ? { yardPermissionChoice: permissionChoice } : {}) }, { type: 'thread-prewarm-start' });
+    ...(projectId ? { projectId } : {}), ...(permissionChoice ? { yardPermissionChoice: permissionChoice } : {}) }, { type: 'thread-prewarm-start', hostId });
   const { thread } = started;
   observe(thread.id);
-  const { turn } = await startTurn(thread.id, text, attachments, 'local', clientUserMessageId, options, started);
+  const { turn } = await startTurn(thread.id, text, attachments, hostId, clientUserMessageId, options, started);
   return { thread, turn };
 }
 

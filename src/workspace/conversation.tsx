@@ -143,13 +143,13 @@ const PromptMessage = memo(function PromptMessage({ item, hostId, startedAt, edi
 type History = Awaited<ReturnType<typeof history>>;
 export type ConversationView = { stream: TurnStream; pending?: Promise<History>; seed?: History };
 
-export function HomePendingMessages({ children }: { children: ReactNode }) {
-  const pending = usePendingMessages('new-conversation');
+export function HomePendingMessages({ children, scope, hostId }: { children: ReactNode; scope: string; hostId: string }) {
+  const pending = usePendingMessages(scope);
   if (!pending.length) return children;
   return <div className="yard-source-transcript overflow-y-auto" role="region" aria-label="Conversation">
     <div className="yard-source-transcript-content">
       {withPendingMessages([], pending).flatMap(turn => turn.items.map(item =>
-        <PromptMessage key={item.id} item={item} hostId="local" />))}
+        <PromptMessage key={item.id} item={item} hostId={hostId} />))}
     </div>
   </div>;
 }

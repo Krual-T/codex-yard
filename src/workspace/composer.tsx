@@ -534,11 +534,13 @@ export function mountPromptEditor(mount: HTMLElement, text: string, label: strin
   return editor;
 }
 
-type ProjectPicker = { menuId: string; options: StartupProject[]; selected?: StartupProject; select(id?: string): void };
+type ProjectOption = StartupProject & { hostId: string; hostLabel?: string };
+type ProjectPicker = { menuId: string; options: ProjectOption[]; selected?: ProjectOption; select(id?: string, hostId?: string): void };
 
 function ProjectRail({ menuId, options, selected, select }: ProjectPicker) {
   const menu = useRef<HTMLDivElement>(null);
-  const label = selected?.label ?? 'Choose project';
+  const projectLabel = (option: ProjectOption) => option.hostLabel ? option.label + ' (' + option.hostLabel + ')' : option.label;
+  const label = selected ? projectLabel(selected) : 'Choose project';
   return <div className="yard-source-project-rail">
     <div data-composer-utility-rail="" className="yard-source-project-rail-surface">
       <button type="button" aria-label={selected ? 'Change project: ' + label : label} className="yard-source-project-trigger hover:bg-primary-ghost-hover"
@@ -554,11 +556,11 @@ function ProjectRail({ menuId, options, selected, select }: ProjectPicker) {
       <button type="button" onClick={() => { select(); menu.current?.hidePopover(); }}>
         {!selected && <Check size={14} aria-hidden="true" />}<span>No project</span>
       </button>
-      {options.map(option => <button type="button" key={option.id}
-        onClick={() => { select(option.id); menu.current?.hidePopover(); }}>
-        {selected?.id === option.id ? <Check size={14} aria-hidden="true" /> : option.appearance
+      {options.map(option => <button type="button" key={JSON.stringify([option.hostId, option.id])}
+        onClick={() => { select(option.id, option.hostId); menu.current?.hidePopover(); }}>
+        {selected?.hostId === option.hostId && selected.id === option.id ? <Check size={14} aria-hidden="true" /> : option.appearance
           ? <ProjectMarker appearance={option.appearance} size={14} /> : <FolderClosed size={14} aria-hidden />}
-        <span>{option.label}</span>
+        <span>{projectLabel(option)}</span>
       </button>)}
     </div>
   </div>;
@@ -581,7 +583,7 @@ export type ComposerHandle = { appendOutput(type: OutputType): void; insertPlugi
   subscribeImageAttachments(listener: () => void): () => void;
   runMessageEdit: RunMessageEdit };
 
-export function Composer({ ref, scope, label, projectId, projects, stream, draftSource, historyTurns, onSend, openQueuedSidechat, openGoal, openChanges, destinationKnown = true }: {
+export function Composer({ ref, scope, label, projectId, projects, stream, draftSource, draftHostId = 'local', historyTurns, onSend, openQueuedSidechat, openGoal, openChanges, destinationKnown = true }: {
   ref?: Ref<ComposerHandle>;
   scope: string; label: string;
   projectId?: string;
@@ -589,6 +591,7 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   projects?: ProjectPicker;
   stream?: TurnStream;
   draftSource?: TurnStream;
+  draftHostId?: string;
   historyTurns?: TurnSummary[];
   onSend?: (text: string, permissionChoice: string | undefined, attachments: readonly PromptAttachment[], clientUserMessageId: string,
     options?: SubmissionOptions) => Promise<void | (() => void | Promise<void>)>;
@@ -596,9 +599,10 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   openChanges?: OpenTurnChanges;
   openGoal?(threadId: string, hostId: string): void;
 }) {
-  const hostId = stream?.hostId ?? draftSource?.hostId ?? 'local';
+  const hostId = stream?.hostId ?? draftSource?.hostId ?? draftHostId;
+  const home = !!projects;
   const questionOpen = useAsyncQuestionOpen();
-  const historyScope = scope === 'new-conversation' ? globalHistory : scope;
+  const historyScope = home && hostId === 'local' ? globalHistory : scope;
   const options = useComposerOptions(stream, projectId, hostId, destinationKnown, draftSource);
   const goal = useConversationGoal(stream?.threadId, hostId);
   const usage = useConversationUsage(stream?.threadId, hostId);
@@ -915,12 +919,12 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
   }, [scope, projectId, hostId, destinationKnown]);
 
   useEffect(() => {
-    const added = attachments.items.flatMap(row => row.file?.pastedText &&
-      !recoveredFiles.current.some(file => file.path === row.file!.path) ? [row.file] : []);
+    const added = attachments.items.flatMap(({ file }) => file && (home || file.pastedText) &&
+      !recoveredFiles.current.some(saved => saved.path === file.path) ? [file] : []);
     if (!added.length) return;
     recoveredFiles.current = [...recoveredFiles.current, ...added];
     void saveDraftFiles(scope, recoveredFiles.current).catch(console.error);
-  }, [attachments.items, scope]);
+  }, [attachments.items, scope, home]);
 
   async function restorePastedText(id: string) {
     const editor = view.current;
@@ -1210,7 +1214,6 @@ export function Composer({ ref, scope, label, projectId, projects, stream, draft
     editor?.focus();
   }
 
-  const home = scope === 'new-conversation';
   const hasInput = populated || attachments.items.length > 0;
   const followUp = stream && (activeTurn || editingQueued) ? editingQueued || queue.mode === 'queue' ? 'Queue' : 'Steer' : 'Send message';
   return <form ref={form} className="min-w-0 w-full" data-codex-composer-root="" data-composer-placement={home ? 'home' : 'thread'}

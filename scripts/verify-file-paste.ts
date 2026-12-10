@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core';
 import type { Page } from 'playwright-core';
 import { CodexConnection } from '../lib/codex.ts';
 import { createNativeWorkbench } from '../src/native/server.ts';
+import { parseWorkspaceThreadRoute } from '../src/native/history-startup.ts';
 import { record } from '../src/native/protocol.ts';
 import type { ObjectValue } from '../src/native/protocol.ts';
 import type { Page as RpcPage, TurnSummary } from '../lib/codex-protocol.ts';
@@ -87,6 +88,13 @@ try {
     await until(async () => (await connection.request<RpcPage<TurnSummary>>('thread/turns/list', { threadId: thread.id, itemsView: 'full' })).data.some(turn => turn.status === 'completed'), 'fixture reply');
   }
   const local = backends[0]!, remote = backends[1]!, remoteId = 'remote-ssh-discovered:paste';
+  const remoteProjectName = 'SSH new chat project';
+  const remoteProjectRoot = join(root, 'ssh-workspace');
+  const remoteProject = pastedTextOnly ? await (async () => {
+    await mkdir(remoteProjectRoot);
+    return (await remote.connection.request<{ project: { id: string } }>('project/create',
+      { name: remoteProjectName, roots: [{ path: remoteProjectRoot }], idempotencyKey: 'ssh-new-chat-project' })).project;
+  })() : undefined;
   const listener = socketServer(); await new Promise<void>(done => listener.listen(0, '127.0.0.1', done));
   const sshPort = (listener.address() as import('node:net').AddressInfo).port; await new Promise<void>(done => listener.close(() => done()));
   const execute = promisify(execFile), hostKey = join(root, 'host-key'), clientKey = join(root, 'client-key');
@@ -110,6 +118,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.AGENTS_TEST_CHROMIUM ?? join(homedir(), '.cache/ms-playwright/chromium-1228/chrome-linux64/chrome'), headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
   page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
+  if (pastedTextOnly) await page.route(/\/(?:workbench-pinned-entry|app-initial-[\w-]+)\.js(?:\?|$)/, route => route.abort());
   await page.addLocatorHandler(page.getByRole('button', { name: /^(Continue with current model|继续使用当前模型)$/ }), button => button.click());
   const uploads: { fsPath: string }[] = [], calls: { hostId: string; method: string; params: ObjectValue }[] = [];
   const copyRequests = new Set<string>(), copies: ObjectValue[][] = [];
@@ -130,7 +139,7 @@ try {
   });
   await page.routeWebSocket('**/native-host', route => {
     const server = route.connectToServer();
-    route.onMessage(raw => { const m = record(JSON.parse(String(raw))); if (m.type === 'mcp-request') calls.push({ hostId: String(m.hostId ?? 'local'), ...record(m.request) } as typeof calls[number]); if (m.type === 'fetch' && String(m.url).endsWith('/upload-local-file-attachments')) copyRequests.add(String(m.requestId)); server.send(raw); });
+    route.onMessage(raw => { const m = record(JSON.parse(String(raw))); if (m.type === 'mcp-request' || m.type === 'thread-prewarm-start') calls.push({ hostId: String(m.hostId ?? 'local'), ...record(m.request) } as typeof calls[number]); if (m.type === 'fetch' && String(m.url).endsWith('/upload-local-file-attachments')) copyRequests.add(String(m.requestId)); server.send(raw); });
     server.onMessage(raw => { const m = record(JSON.parse(String(raw))); if (copyRequests.has(String(m.requestId))) { if (m.responseType === 'success') copies.push(m.body as ObjectValue[]); else errors.push('SSH copy: ' + String(m.error)); } route.send(raw); });
   });
   const open = async (backend: typeof local, hostId = 'local') => {
@@ -246,8 +255,8 @@ try {
     checks.push('Local and real OpenSSH transfer: refresh/restore and paste-only send preserve exact UTF-8 bytes; real CLI forwards the file path and request role to the model provider');
 
     await open(local); await editor.fill('Keep my short request.'); await pasteText(sample(5000)); await ready();
-    await page.locator('input[type=file]').setInputFiles({ name: 'reference.txt', mimeType: 'text/plain', buffer: Buffer.from('Reference document') });
-    await page.getByRole('link', { name: 'reference.txt', exact: true }).waitFor();
+    await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles({ name: 'reference.txt', mimeType: 'text/plain', buffer: Buffer.from('Reference document') });
+    await page.locator('a[download="reference.txt"]').waitFor({ state: 'attached' });
     const before = calls.length;
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await until(() => calls.slice(before).some(call => call.method === 'turn/start'), 'mixed document send');
@@ -297,6 +306,50 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: join(output, 'pasted-text-mobile.png') });
     checks.push('The pasted card and its controls stay within the narrow composer');
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Show sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    const home = page.getByRole('textbox', { name: 'Do anything', exact: true });
+    await home.fill('Keep the local home draft.');
+    const projectName = remoteProjectName + ' (Paste SSH fixture)';
+    const remoteNew = page.getByRole('button', { name: 'Start new chat in ' + remoteProjectName, exact: true });
+    await page.getByRole('button', { name: remoteProjectName, exact: true }).hover();
+    await remoteNew.click();
+    const remoteChoice = page.getByRole('button', { name: 'Change project: ' + projectName, exact: true });
+    await remoteChoice.waitFor();
+    assert.equal((await home.innerText()).trim(), '');
+    const firstMessage = 'Send the first SSH project message.';
+    await home.fill(firstMessage);
+    await paste([{ name: 'first-ssh.txt', type: 'text/plain', data: Buffer.from('first SSH attachment').toString('base64') }]);
+    const firstAttachment = page.locator('a[download="first-ssh.txt"]');
+    await firstAttachment.waitFor({ state: 'attached' });
+    await page.getByRole('button', { name: "Don't work in a project", exact: true }).click();
+    assert.equal(await home.innerText(), 'Keep the local home draft.');
+    assert.equal(await firstAttachment.count(), 0);
+    await page.getByRole('button', { name: 'Choose project', exact: true }).click();
+    await page.getByRole('button', { name: projectName, exact: true }).click();
+    assert.equal(await home.innerText(), firstMessage);
+    await firstAttachment.waitFor({ state: 'attached' });
+    await page.screenshot({ path: join(output, 'remote-new-chat.png') });
+    const firstCall = calls.length;
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.getByText('PASTE_READY', { exact: true }).waitFor({ timeout: 30_000 });
+    const route = parseWorkspaceThreadRoute(new URL(page.url()).searchParams.get('initialRoute') ?? '');
+    assert.equal(route?.hostId, remoteId);
+    assert.notEqual(route?.threadId, remote.threadId);
+    const writes = calls.slice(firstCall).filter(call => call.method === 'thread/start' || call.method === 'turn/start');
+    assert.deepEqual(writes.map(call => [call.hostId, call.method]), [[remoteId, 'thread/start'], [remoteId, 'turn/start']]);
+    assert.equal(writes[0]!.params.cwd, remoteProjectRoot);
+    assert.equal(writes[0]!.params.projectId, remoteProject!.id);
+    const firstPrompt = attachedPrompt(String(record((writes[1]!.params.input as unknown[])[0]).text));
+    assert.equal(firstPrompt.text, firstMessage);
+    assert.equal(firstPrompt.attachments.length, 1);
+    assert.ok(firstPrompt.attachments[0]!.path.startsWith(remote.home + '/attachments/'));
+    assert.equal(await readFile(firstPrompt.attachments[0]!.path, 'utf8'), 'first SSH attachment');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('PASTE_READY', { exact: true }).waitFor();
+    checks.push('New SSH project chat uses the shared project row and picker, isolates local drafts, and saves the first reply and attachment on the remote CLI');
   } else {
   const selected: InputFile[] = [
     { name: '中文说明.txt', type: 'text/plain', data: Buffer.from('文件粘贴\n').toString('base64') },
