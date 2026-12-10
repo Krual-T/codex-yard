@@ -164,16 +164,29 @@
 .yard-integration-content :is(.yard-feishu-event,.yard-feishu-task,.yard-codeup-change) > a:hover { background:var(--color-background-primary-ghost-hover); }
 .yard-integration-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
 .yard-integration-toolbar h2 { margin:0; }
-.yard-codeup-status-filter { margin-inline-start:auto; }
-.yard-workspace-page .yard-codeup-author-filter { min-width:0; max-width:100%; }
-.yard-codeup-author-filter > svg { flex:none; }
-.yard-codeup-author-filter > span { overflow:hidden; text-overflow:ellipsis; }
-.yard-codeup-author-picker form { display:flex; gap:6px; margin-block:12px; }
-.yard-codeup-author-picker input { flex:1; min-width:0; }
-.yard-codeup-author-picker ul { list-style:none; margin:0; padding:0; }
-.yard-workspace-page .yard-codeup-author-picker li button { width:100%; justify-content:space-between; flex-wrap:wrap;
-  text-align:start; white-space:normal; overflow-wrap:anywhere; border-color:transparent; }
-.yard-codeup-author-picker li small { color:var(--color-text-secondary); overflow-wrap:anywhere; }
+.yard-codeup-filters { display:flex; gap:6px; align-items:center; max-width:100%; margin-inline-start:auto; }
+.yard-codeup-filter { min-width:0; }
+.yard-workspace-page .yard-codeup-filter-trigger { display:flex; justify-content:flex-start; width:108px; max-width:100%; gap:7px; padding-inline:9px; }
+.yard-workspace-page [data-kind="dialog"] > .yard-codeup-filter-trigger { width:152px; }
+.yard-codeup-filter-trigger > svg { flex:none; color:var(--color-text-secondary); }
+.yard-codeup-filter-trigger > span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; text-align:start; }
+.yard-workspace-page .yard-codeup-filter-trigger[aria-expanded="true"] { background:var(--color-background-primary-ghost-hover); }
+.yard-codeup-filter-trigger[aria-expanded="true"] > svg:last-child { transform:rotate(180deg); }
+.yard-codeup-filter-menu.yard-source-message-menu { width:152px; max-width:calc(100vw - 16px); padding:4px;
+  border-radius:8px; overflow:auto; overscroll-behavior:contain; }
+.yard-codeup-filter-menu.yard-source-message-menu[role="dialog"] { width:284px; }
+.yard-workspace-page .yard-codeup-filter-menu .yard-codeup-filter-option { display:flex; width:100%; min-height:32px; padding:4px 8px;
+  justify-content:space-between; border:0; border-radius:5px; background:transparent; text-align:start; white-space:normal; overflow-wrap:anywhere; }
+.yard-workspace-page .yard-codeup-filter-menu .yard-codeup-filter-option:is(:hover,:focus-visible,[aria-checked="true"],[aria-pressed="true"]) {
+  background:var(--color-background-primary-ghost-hover); }
+.yard-codeup-filter-menu .yard-codeup-filter-option:focus-visible { outline-offset:-2px; }
+.yard-codeup-filter-option svg { flex:none; }
+.yard-codeup-filter-option small { display:block; color:var(--color-text-secondary); }
+.yard-codeup-filter-menu form { display:flex; gap:4px; padding:4px 4px 8px; margin-bottom:4px; border-bottom:1px solid var(--color-border-light); }
+.yard-codeup-filter-menu input { flex:1; min-width:0; }
+.yard-workspace-page .yard-codeup-filter-menu form button { flex:none; width:34px; padding:0; border-radius:6px; }
+.yard-workspace-page .yard-codeup-filter-menu p { margin:4px 8px 8px; overflow-wrap:anywhere; }
+.yard-codeup-filter-menu ul { display:grid; gap:1px; list-style:none; margin:0; padding:0; }
 .yard-workspace-page .yard-integration-refresh { width:34px; padding:0; }
 .yard-feishu-tasks { list-style:none; margin:0; padding:0; border-top:1px solid var(--color-border-light); }
 .yard-codeup-tree,.yard-codeup-changes { list-style:none; margin:0; padding:0; }
@@ -241,8 +254,8 @@
 @media(pointer:coarse) {
   .yard-integration-content :is(.yard-feishu-event,.yard-feishu-task,.yard-codeup-change) > a,
   .yard-workspace-page :is(.yard-integration-refresh,.yard-integration-pagination button) { width:44px; height:44px; }
-  .yard-workspace-page :is(.yard-page-segments button,.yard-codeup-change-title button,.yard-codeup-author-filter,
-    .yard-codeup-author-picker button,.yard-codeup-load-more button) { min-height:44px; }
+  .yard-workspace-page :is(.yard-page-segments button,.yard-codeup-change-title button,.yard-codeup-filter-trigger,
+    .yard-codeup-filter-menu button,.yard-codeup-load-more button) { min-height:44px; }
   .yard-feishu-page :is(.yard-feishu-views button,.yard-feishu-document-actions button,.yard-feishu-document-link) { min-height:44px; }
 }
 .yard-theme-palettes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr)); gap:16px; margin-block:12px; }

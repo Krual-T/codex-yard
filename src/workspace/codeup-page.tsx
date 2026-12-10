@@ -1,9 +1,9 @@
-import { ArrowRight, Book, Building2, ChevronRight, ExternalLink, Folder, FolderOpen, GitBranch, GitPullRequest, Link, RefreshCw, Search, UserRound } from 'lucide-react';
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { ArrowRight, Book, Building2, Check, ChevronDown, ChevronRight, ExternalLink, Folder, FolderOpen, GitBranch, GitPullRequest, Link, RefreshCw, Search, UserRound } from 'lucide-react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { CodeupAccount, CodeupAuthor, CodeupChange, CodeupChanges, CodeupStateFilter, CodeupView } from '../../lib/codeup.ts';
 import { CodeupRequestError, codeupSettingsRoute, readCodeup, useCodeup } from './codeup-connection.tsx';
 import ChangeReview from './codeup-review.tsx';
-import { failureText, PageDialog, PageError, usePageData } from './page-controls.tsx';
+import { failureText, PageError, usePageData } from './page-controls.tsx';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const states: ReadonlyMap<string, string> = new Map([
@@ -45,23 +45,100 @@ function ChangeRow({ change, open }: { change: CodeupChange; open(button: HTMLBu
   </li>;
 }
 
-function ChooseAuthor({ changes, choose, close }: {
+const statusOptions = [['opened', 'Open'], ['merged', 'Merged'], ['closed', 'Closed'], ['', 'Any status']] as const;
+
+function FilterDropdown({ label, caption, kind, icon, children }: {
+  label: string;
+  caption: string;
+  kind: 'menu' | 'dialog';
+  icon?: ReactNode;
+  children(close: () => void): ReactNode;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    panel.current?.hidePopover();
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    const surface = panel.current, button = trigger.current;
+    if (!open || !surface || !button || !surface.matches(':popover-open')) return;
+    const place = () => {
+      const box = button.getBoundingClientRect(), width = surface.offsetWidth;
+      const below = window.innerHeight - box.bottom - 14;
+      const above = box.top - 14;
+      const upwards = below < 220 && above > below;
+      surface.style.left = Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)) + 'px';
+      surface.style.top = upwards ? 'auto' : box.bottom + 6 + 'px';
+      surface.style.bottom = upwards ? window.innerHeight - box.top + 6 + 'px' : 'auto';
+      surface.style.maxHeight = Math.min(320, upwards ? above : below) + 'px';
+    };
+    place();
+    const initial = kind === 'dialog' && matchMedia('(pointer: coarse)').matches ? surface
+      : surface.querySelector<HTMLElement>(kind === 'dialog' ? 'input' : '[aria-checked="true"]');
+    initial?.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, kind]);
+  return <div className="yard-codeup-filter" data-kind={kind}>
+    <button type="button" ref={trigger} className="yard-codeup-filter-trigger" popoverTarget={id}
+      aria-label={label + ': ' + caption} aria-haspopup={kind} aria-expanded={open} aria-controls={id}>
+      {icon}<span>{caption}</span><ChevronDown size={14} aria-hidden="true" />
+    </button>
+    <div id={id} ref={panel} popover="auto" role={kind} aria-label={label} tabIndex={-1}
+      className="yard-codeup-filter-menu yard-source-message-menu bg-surface-elevated-secondary"
+      onToggle={event => setOpen(event.newState === 'open')}
+      onKeyDown={event => {
+        if (event.key === 'Escape' || kind === 'menu' && event.key === 'Tab') {
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+          close();
+        } else if (kind === 'menu' && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+          const current = options.findIndex(option => option === document.activeElement);
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+            : (current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+          options[next]?.focus();
+        }
+      }}>
+      {open && children(close)}
+    </div>
+  </div>;
+}
+
+function AuthorOptions({ changes, selected, choose }: {
   changes?: CodeupChange[];
+  selected?: CodeupAuthor;
   choose(author?: CodeupAuthor): void;
-  close(): void;
 }) {
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const read = useCallback(() => query ? readCodeup<CodeupAuthor[]>('authors?' + new URLSearchParams({ q: query })) : Promise.resolve([]), [query]);
   const { value, error, refresh } = usePageData(read);
   const options = new Map<string, CodeupAuthor>();
+  if (selected && !query) options.set(selected.id, selected);
   for (const change of changes ?? []) {
     if (change.authorId && change.author && (!query || change.author.toLowerCase().includes(query.toLowerCase()))) {
       options.set(change.authorId, { id: change.authorId, name: change.author });
     }
   }
   for (const author of value ?? []) options.set(author.id, author);
-  return <PageDialog title="Merge request creator" close={close} className="yard-codeup-author-picker">
+  const names = new Map<string, number>();
+  for (const author of options.values()) names.set(author.name, (names.get(author.name) ?? 0) + 1);
+  function option(author?: CodeupAuthor) {
+    const checked = author?.id === selected?.id;
+    return <button type="button" className="yard-codeup-filter-option" aria-pressed={checked} onClick={() => choose(author)}>
+      <span>{author?.name ?? 'All creators'}{author && (names.get(author.name) ?? 0) > 1 && <small>{author.id}</small>}</span>
+      {checked && <Check size={14} aria-hidden="true" />}
+    </button>;
+  }
+  return <>
     <form onSubmit={event => {
       event.preventDefault();
       const next = input.trim();
@@ -69,21 +146,17 @@ function ChooseAuthor({ changes, choose, close }: {
       else setQuery(next);
     }}>
       <input type="search" aria-label="Creator name" placeholder="Search organization members" maxLength={180} value={input}
-        autoFocus onChange={event => { setInput(event.target.value); if (!event.target.value.trim()) setQuery(''); }} />
+        onChange={event => { setInput(event.target.value); if (!event.target.value.trim()) setQuery(''); }} />
       <button type="submit" aria-label="Search creators" title="Search creators" disabled={!input.trim()}><Search size={15} /></button>
     </form>
     <PageError error={error} />
     {query && !value && !error && <p role="status">Searching creators...</p>}
     {query && value && !options.size && <p role="status">No creators match this search.</p>}
     <ul aria-label="Creators">
-      <li><button type="button" onClick={() => choose()}>All creators</button></li>
-      {Array.from(options.values(), author => <li key={author.id}>
-        <button type="button" onClick={() => choose(author)}>{author.name}
-          <small>{author.id}</small>
-        </button>
-      </li>)}
+      <li>{option()}</li>
+      {Array.from(options.values(), author => <li key={author.id}>{option(author)}</li>)}
     </ul>
-  </PageDialog>;
+  </>;
 }
 
 type RepositoryNode = { label: string } & (
@@ -193,7 +266,6 @@ function ChangeRequests({ scrollRef }: { scrollRef: RefObject<HTMLElement | null
   const [view, setView] = useState<CodeupView>('all');
   const [state, setState] = useState<CodeupStateFilter | ''>('opened');
   const [author, setAuthor] = useState<CodeupAuthor>();
-  const [choosingAuthor, setChoosingAuthor] = useState(false);
   const [selected, setSelected] = useState<CodeupChange>();
   const backRef = useRef<HTMLButtonElement>(null);
   const listPosition = useRef<{ button: HTMLButtonElement; top: number }>(null);
@@ -235,27 +307,30 @@ function ChangeRequests({ scrollRef }: { scrollRef: RefObject<HTMLElement | null
           <button type="button" aria-pressed={view === 'review'} onClick={() => setView('review')}>Needs my review</button>
           <button type="button" aria-pressed={view === 'opened'} onClick={() => setView('opened')}>Opened by me</button>
         </div>
-        {view === 'all' && <select className="yard-codeup-status-filter" aria-label="Merge request status" value={state}
-          onChange={event => setState(event.target.value as CodeupStateFilter | '')}>
-          <option value="">Any status</option>
-          <option value="opened">Open</option>
-          <option value="merged">Merged</option>
-          <option value="closed">Closed</option>
-        </select>}
-        {view === 'all' && <button type="button" className="yard-codeup-author-filter" aria-haspopup="dialog"
-          aria-label={'Merge request creator: ' + (author?.name ?? 'All creators')} onClick={() => setChoosingAuthor(true)}>
-          <UserRound size={15} aria-hidden="true" /><span>{author?.name ?? 'All creators'}</span>
-        </button>}
-        <button type="button" className="yard-integration-refresh" onClick={refresh}
-          aria-label="Refresh merge requests" title="Refresh merge requests">
-          <RefreshCw size={15} aria-hidden="true" />
-        </button>
+        <div className="yard-codeup-filters">
+          {view === 'all' && <>
+            <FilterDropdown label="Merge request status" caption={statusOptions.find(([key]) => key === state)?.[1] ?? 'Any status'} kind="menu">
+              {close => statusOptions.map(([key, name]) => <button key={key} type="button" role="menuitemradio" tabIndex={-1}
+                className="yard-codeup-filter-option" aria-checked={key === state} onClick={() => { setState(key); close(); }}>
+                <span>{name}</span>{key === state && <Check size={14} aria-hidden="true" />}
+              </button>)}
+            </FilterDropdown>
+            <FilterDropdown label="Merge request creator" caption={author?.name ?? 'All creators'} kind="dialog" icon={<UserRound size={15} aria-hidden="true" />}>
+              {close => <AuthorOptions changes={value?.items} selected={author} choose={next => {
+                setAuthor(current => current?.id === next?.id ? current : next);
+                close();
+              }} />}
+            </FilterDropdown>
+          </>}
+          <button type="button" className="yard-integration-refresh" onClick={refresh}
+            aria-label="Refresh merge requests" title="Refresh merge requests">
+            <RefreshCw size={15} aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <PageError error={error} retry={refresh} />
       {!value ? !error && <p role="status" className="yard-page-muted">Loading merge requests...</p>
         : <RepositoryFolders initial={value} readMore={read} open={open} view={view} />}
-      {choosingAuthor && <ChooseAuthor changes={value?.items} close={() => setChoosingAuthor(false)}
-        choose={next => { setAuthor(current => current?.id === next?.id ? current : next); setChoosingAuthor(false); }} />}
     </div>
     {selected && <ChangeReview change={selected} backRef={backRef} back={() => setSelected(undefined)} />}
   </>;
